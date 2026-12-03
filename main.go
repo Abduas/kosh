@@ -61,6 +61,8 @@ func newServer(db *sql.DB) http.Handler {
 	a := &api{db: db, limiter: newLoginLimiter(), signups: newSignupLimiter(), captures: newCaptureLimiter(), merges: newMergeOffers()}
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /privacy", servePrivacy)
+
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.PingContext(r.Context()); err != nil {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)

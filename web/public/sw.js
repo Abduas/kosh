@@ -27,7 +27,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url)
   if (req.method !== 'GET' || url.origin !== self.location.origin) return
   // Server pages (sign-in for AI assistants, agent links) aren't the app.
-  const server = ['/api/', '/auth/', '/_jobs/', '/oauth/', '/agent/', '/.well-known/', '/mcp']
+  const server = ['/api/', '/auth/', '/_jobs/', '/oauth/', '/agent/', '/.well-known/', '/mcp', '/privacy']
   if (server.some((p) => url.pathname.startsWith(p)) || url.pathname === '/healthz') return
 
   if (req.mode === 'navigate') {

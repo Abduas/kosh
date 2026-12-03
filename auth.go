@@ -103,7 +103,7 @@ func (a *api) authStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err := a.sessionUser(r)
-	writeJSON(w, http.StatusOK, map[string]bool{"needsSetup": users == 0, "signedIn": err == nil, "google": sideyardConfigured()})
+	writeJSON(w, http.StatusOK, map[string]bool{"needsSetup": users == 0, "signedIn": err == nil, "google": googleSignInAvailable()})
 }
 
 type credentials struct {

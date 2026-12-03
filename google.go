@@ -18,9 +18,10 @@ import (
 	"unicode/utf8"
 )
 
-// Sign in with Google goes through Sideyard, which holds the OAuth client set
-// up once on its dashboard's OAuth page; Google only ever calls back to
-// Sideyard. The flow:
+// Sign in with Google uses Kosh's own Google client when GOOGLE_CLIENT_ID and
+// GOOGLE_CLIENT_SECRET are set (google_own.go). Otherwise it goes through
+// Sideyard, which holds the OAuth client set up once on its dashboard's OAuth
+// page; Google only ever calls back to Sideyard. The flow:
 //
 //	GET /auth/google?intent=…  asks Sideyard for a sign-in URL, keeps its state
 //	                           in a cookie and sends the browser there
@@ -109,6 +110,18 @@ func (a *api) startGoogle(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("intent") == "link" {
 		intent = "link"
 	}
+	if ownGoogleConfigured() {
+		authURL, state, verifier, err := ownGoogleStart(r)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		http.SetCookie(w, signinCookie(r, signinStateCookie, state, 600))
+		http.SetCookie(w, signinCookie(r, signinVerifierCookie, verifier, 600))
+		http.SetCookie(w, signinCookie(r, signinIntentCookie, intent, 600))
+		http.Redirect(w, r, authURL, http.StatusFound)
+		return
+	}
 	if !sideyardConfigured() {
 		authFail(w, r, intent, "Google sign-in isn't set up on this server.")
 		return
@@ -137,12 +150,17 @@ func (a *api) googleCallback(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(signinIntentCookie); err == nil && c.Value == "link" {
 		intent = "link"
 	}
-	var state string
+	var state, verifier string
 	if c, err := r.Cookie(signinStateCookie); err == nil {
 		state = c.Value
 	}
-	// The state and intent are single-use.
+	// A verifier means the sign-in started with Kosh's own Google client.
+	if c, err := r.Cookie(signinVerifierCookie); err == nil {
+		verifier = c.Value
+	}
+	// The state, verifier and intent are single-use.
 	http.SetCookie(w, signinCookie(r, signinStateCookie, "", -1))
+	http.SetCookie(w, signinCookie(r, signinVerifierCookie, "", -1))
 	http.SetCookie(w, signinCookie(r, signinIntentCookie, "", -1))
 
 	q := r.URL.Query()
@@ -155,7 +173,13 @@ func (a *api) googleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var g signedInUser
-	if err := sideyardAPI(r.Context(), "oauth/exchange", map[string]string{"code": q.Get("code"), "state": state}, &g); err != nil || g.ID == "" {
+	var err error
+	if verifier != "" {
+		g, err = ownGoogleExchange(r.Context(), r, q.Get("code"), verifier)
+	} else {
+		err = sideyardAPI(r.Context(), "oauth/exchange", map[string]string{"code": q.Get("code"), "state": state}, &g)
+	}
+	if err != nil || g.ID == "" {
 		log.Printf("google sign-in exchange: %v", err)
 		authFail(w, r, intent, "Couldn't finish signing in with Google. Try again.")
 		return
