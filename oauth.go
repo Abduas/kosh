@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -164,9 +165,8 @@ var metadataClient = &http.Client{
 		DialContext: (&net.Dialer{
 			Timeout: 4 * time.Second,
 			Control: func(_, address string, _ syscall.RawConn) error {
-				host, _, _ := net.SplitHostPort(address)
-				ip := net.ParseIP(host)
-				if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() {
+				ap, err := netip.ParseAddrPort(address)
+				if err != nil || !publicAddr(ap.Addr()) || ap.Port() != 443 {
 					return errors.New("blocked address")
 				}
 				return nil

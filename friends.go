@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/mail"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Friends: the money between you and a Person, shared with them.
@@ -635,8 +637,11 @@ func (a *api) emailShare(w http.ResponseWriter, r *http.Request, uid int64) {
 		respondErr(w, errValidation("Email isn't set up on this Kosh. Send the link on WhatsApp instead."))
 		return
 	}
+	// Anyone can sign up, so these emails could carry spam in a made-up
+	// name: capped per person, per network and for all of Kosh.
 	key := "share-email:" + strconv.FormatInt(uid, 10)
-	if !a.shareEmails.allow(key) {
+	ipKey := "share-email-ip:" + clientIP(r)
+	if !a.shareEmails.allow(key) || !a.shareEmails.allow(ipKey) || !a.shareEmailsAll.allow("all") {
 		writeError(w, http.StatusTooManyRequests, "That's a lot of emails today. Try again tomorrow, or send the link on WhatsApp.")
 		return
 	}
@@ -652,12 +657,15 @@ func (a *api) emailShare(w http.ResponseWriter, r *http.Request, uid int64) {
 		return
 	}
 	link := shareLink(r, token)
-	subject := u.Name + " shared your money record on Kosh"
+	name := plainName(u.Name)
+	subject := name + " shared your money record on Kosh"
 	text := fmt.Sprintf("Hi,\n\n%s keeps track of the money lent and borrowed between you two in Kosh, and shared it with you:\n\n%s\n\n"+
 		"You can see what's owed and every entry there, no sign-up needed.\n\n"+
 		"If you use Kosh too, open the link and tap \"Link to my Kosh\". Then each new entry shows up on your side to confirm, and you can both see if your records don't match.\n",
-		u.Name, link)
+		name, link)
 	a.shareEmails.fail(key)
+	a.shareEmails.fail(ipKey)
+	a.shareEmailsAll.fail("all")
 	if err := sendEmail(ctx, []string{addr.Address}, subject, text, ""); err != nil {
 		log.Printf("share email: %v", err)
 		writeError(w, http.StatusBadGateway, "Couldn't send the email. Try WhatsApp or copy the link.")
@@ -1077,4 +1085,31 @@ func friendUpdates(ctx context.Context, db *sql.DB) (string, error) {
 		return "", errors.New(out + "; failed: " + strings.Join(failures, "; "))
 	}
 	return out, nil
+}
+
+var linkish = regexp.MustCompile(`(?i)(https?://|www\.|\b[a-z0-9-]+\.(com|net|org|xyz|link|io|in|ru|top|info|biz|co|me|app|site|online|click)\b)`)
+
+// plainName is a sender's name as it goes in an email someone didn't ask
+// for: one line, no control characters, no web addresses, not too long.
+func plainName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, name)
+	var words []string
+	for _, w := range strings.Fields(name) {
+		if !linkish.MatchString(w) {
+			words = append(words, w)
+		}
+	}
+	name = strings.Join(words, " ")
+	if r := []rune(name); len(r) > 40 {
+		name = string(r[:40])
+	}
+	if name == "" {
+		return "Someone"
+	}
+	return name
 }

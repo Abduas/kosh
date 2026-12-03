@@ -58,7 +58,7 @@ func main() {
 // newServer wires every route. It's separate from main so tests can run the
 // whole API against a temporary database.
 func newServer(db *sql.DB) http.Handler {
-	a := &api{db: db, limiter: newLoginLimiter(), signups: newSignupLimiter(), captures: newCaptureLimiter(), merges: newMergeOffers(), shareEmails: newLimiter(24*time.Hour, 10)}
+	a := &api{db: db, limiter: newLoginLimiter(), signups: newSignupLimiter(), captures: newCaptureLimiter(), merges: newMergeOffers(), shareEmails: newLimiter(24*time.Hour, 10), accountLogins: newLimiter(time.Hour, 20), shareEmailsAll: newLimiter(24*time.Hour, 200)}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /privacy", servePrivacy)

@@ -348,9 +348,12 @@ func TestReminderJob(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	t.Cleanup(pushSrv.Close)
-	old := pushClient
+	old, oldValid := pushClient, validPushEndpoint
 	pushClient = pushSrv.Client()
-	t.Cleanup(func() { pushClient = old })
+	validPushEndpoint = func(raw string) bool { return strings.HasPrefix(raw, pushSrv.URL+"/") }
+	t.Cleanup(func() { pushClient, validPushEndpoint = old, oldValid })
+	// Anywhere but a push service is refused: no requests into the server's network.
+	me.do("POST", "/api/push/subscribe", map[string]any{"endpoint": "https://169.254.169.254/latest", "keys": map[string]string{"p256dh": "x", "auth": "y"}}, 400, nil)
 
 	// A phone's keys, as a browser makes them.
 	key, _ := ecdh.P256().GenerateKey(rand.Reader)

@@ -1,8 +1,8 @@
 // Reading a vehicle paper on the phone: text from a PDF, or OCR of a photo
 // (or of a scanned PDF), then docparse.ts finds the dates and details.
 // Nothing leaves the device for this. pdf.js and Tesseract load only when a
-// document is read; Tesseract fetches its engine and English data from a CDN
-// the first time (a few MB), then the browser keeps them.
+// document is read; Tesseract's engine comes from Kosh, and its English data
+// from a CDN the first time (a few MB), then the browser keeps them.
 
 import { parseDocText, type DocGuess } from './docparse'
 
@@ -19,7 +19,19 @@ type Status = (s: string) => void
 async function ocr(image: ImageBitmap | HTMLCanvasElement | Blob, status?: Status): Promise<string> {
   status?.('Getting ready to read…')
   const { createWorker } = await import('tesseract.js')
+  // The reader's code comes from Kosh itself, never a CDN: it runs with your
+  // session, so code from elsewhere could reach your money. Only the English
+  // language data (data, not code) is downloaded from jsDelivr.
+  const [workerPath, corePath] = await Promise.all([
+    import('tesseract.js/dist/worker.min.js?url').then((m) => m.default),
+    (WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]))
+      ? import('tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url')
+      : import('tesseract.js-core/tesseract-core-lstm.wasm.js?url')
+    ).then((m) => m.default),
+  ])
   const worker = await createWorker('eng', 1, {
+    workerPath,
+    corePath,
     logger: (m) => {
       if (m.status === 'recognizing text') status?.(`Reading… ${Math.round(m.progress * 100)}%`)
     },

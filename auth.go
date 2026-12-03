@@ -205,6 +205,13 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// Guessing one person's password from many addresses: each failure
+	// counts against the account too, wherever it comes from.
+	account := "login:" + strings.ToLower(strings.TrimSpace(in.Username))
+	if !a.accountLogins.allow(account) {
+		writeError(w, http.StatusTooManyRequests, "Too many wrong passwords for this account. Try again in an hour, or sign in with Google.")
+		return
+	}
 	var uid int64
 	var hash string
 	err := a.db.QueryRowContext(r.Context(), `SELECT id, password_hash FROM users WHERE username = ?`,
@@ -213,6 +220,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 		// Spend the same time as a real check so usernames can't be probed.
 		bcrypt.CompareHashAndPassword(dummyHash(), []byte(in.Password))
 		a.limiter.fail(ip)
+		a.accountLogins.fail(account)
 		writeError(w, http.StatusUnauthorized, "Wrong username or password")
 		return
 	} else if err != nil {
@@ -221,6 +229,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
 		a.limiter.fail(ip)
+		a.accountLogins.fail(account)
 		writeError(w, http.StatusUnauthorized, "Wrong username or password")
 		return
 	}

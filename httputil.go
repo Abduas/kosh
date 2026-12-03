@@ -19,8 +19,10 @@ type api struct {
 	captures *limiter // messages from each capture link
 	merges   *mergeOffers
 
-	shareEmails *limiter // share links sent by email, per person a day
-	nudges      nudges   // telling linked friends about changes (friends.go)
+	shareEmails    *limiter // share links sent by email: per person, per network and in all, a day
+	shareEmailsAll *limiter // share emails from all of Kosh, a day
+	accountLogins  *limiter // failed logins per username, from anywhere
+	nudges         nudges   // telling linked friends about changes (friends.go)
 
 	// The app's API as agents reach it (kosh_api in agent_manage.go).
 	koshMuxOnce sync.Once
@@ -89,8 +91,17 @@ func sameOrigin(next http.Handler) http.Handler {
 				}
 			}
 		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		// Nothing of Kosh's is shown inside another site: no clickjacking a
+		// tap on "Allow" or "Delete".
+		h.Set("X-Frame-Options", "DENY")
+		// The camera is for scanning QR codes here; nothing else is needed.
+		h.Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=(), payment=(), usb=()")
+		if isHTTPS(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

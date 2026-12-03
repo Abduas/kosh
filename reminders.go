@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -80,7 +81,7 @@ func (a *api) subscribePush(w http.ResponseWriter, r *http.Request, uid int64) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if !strings.HasPrefix(in.Endpoint, "https://") || len(in.Endpoint) > 1000 || in.Keys.P256dh == "" || in.Keys.Auth == "" || len(in.Keys.P256dh) > 200 || len(in.Keys.Auth) > 100 {
+	if !validPushEndpoint(in.Endpoint) || len(in.Endpoint) > 1000 || in.Keys.P256dh == "" || in.Keys.Auth == "" || len(in.Keys.P256dh) > 200 || len(in.Keys.Auth) > 100 {
 		writeError(w, http.StatusBadRequest, "That subscription doesn't look right")
 		return
 	}
@@ -121,8 +122,33 @@ func (a *api) testPush(w http.ResponseWriter, r *http.Request, uid int64) {
 	writeJSON(w, http.StatusOK, map[string]int{"sent": n})
 }
 
-// pushClient sends to push services; tests swap in their own.
-var pushClient webpush.HTTPClient = &http.Client{Timeout: 20 * time.Second}
+// pushClient sends to push services; tests swap in their own. It reaches
+// only public addresses on port 443, like every fetch Kosh makes to an
+// address someone else chose.
+var pushClient webpush.HTTPClient = outsideClient
+
+// pushServices are where browsers' push subscriptions point: Apple (Safari,
+// iPhone apps), Google (Chrome, Android), Mozilla and Microsoft. A push
+// endpoint is whatever the signed-in browser sends, so anything else is
+// refused: otherwise anyone could make Kosh send requests into the
+// server's own network.
+var pushServices = []string{"push.apple.com", "fcm.googleapis.com", "android.googleapis.com", "push.services.mozilla.com", "notify.windows.com"}
+
+// validPushEndpoint reports whether Kosh may send to this endpoint. Tests
+// swap it to allow their own server.
+var validPushEndpoint = func(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, s := range pushServices {
+		if host == s || strings.HasSuffix(host, "."+s) {
+			return true
+		}
+	}
+	return false
+}
 
 type notice struct {
 	Title string `json:"title"`
@@ -161,6 +187,11 @@ func sendPush(ctx context.Context, db *sql.DB, uid int64, n notice) (int, error)
 	sent := 0
 	var lastErr error
 	for _, x := range subs {
+		if !validPushEndpoint(x.s.Endpoint) {
+			// Saved before endpoints were checked: never send there.
+			db.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE id = ?`, x.id)
+			continue
+		}
 		res, err := webpush.SendNotificationWithContext(ctx, payload, &x.s, &webpush.Options{
 			Subscriber:      k.subject,
 			VAPIDPublicKey:  k.public,
