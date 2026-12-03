@@ -28,6 +28,7 @@ import { Members } from './screens/Members'
 import { Onboarding } from './screens/Onboarding'
 import { People, PersonDetail } from './screens/People'
 import { Settings } from './screens/Settings'
+import { SharePage, SHARE_RETURN_KEY } from './screens/Share'
 import { CaptureSettings } from './screens/Capture'
 import { Review } from './screens/Review'
 import { ImportScreen } from './screens/Import'
@@ -65,6 +66,21 @@ export function App() {
     if (after?.startsWith('/oauth/authorize?')) location.replace(after)
   }, [status.data?.signedIn])
 
+  // Signed in to link a share link: go back to it.
+  useEffect(() => {
+    if (!status.data?.signedIn) return
+    let back: string | null = null
+    try {
+      back = sessionStorage.getItem(SHARE_RETURN_KEY)
+      sessionStorage.removeItem(SHARE_RETURN_KEY)
+    } catch {}
+    if (back?.startsWith('/s/')) navigate(back, { replace: true })
+  }, [status.data?.signedIn])
+
+  // A share link's page opens for anyone, signed in or not.
+  const { path } = useLocation()
+  const shareToken = match('/s/:token', path)?.token
+
   // Wait until we know there's a session; offline, fall back to the cached copy.
   const boot = useBootstrap(status.data?.signedIn === true || status.isError)
 
@@ -94,7 +110,9 @@ export function App() {
   }
 
   let content: ReactNode
-  if (status.data && !status.data.signedIn) {
+  if (shareToken) {
+    content = <SharePage token={shareToken} />
+  } else if (status.data && !status.data.signedIn) {
     content = <AuthScreen needsSetup={status.data.needsSetup} google={status.data.google} onDone={signedIn} />
   } else if (boot.data) {
     content = prefs?.onboarded ? <Shell /> : <Onboarding />

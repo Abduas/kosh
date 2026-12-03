@@ -51,6 +51,17 @@ type person struct {
 	Balance      int64  `json:"balance"` // positive: they owe you
 	LastActivity string `json:"lastActivity"`
 	TxCount      int64  `json:"txCount"`
+	// Sharing with them (friends.go): a share link is on; their Kosh is
+	// linked (who signed in to it); and what their Kosh says, from your
+	// side like Balance.
+	Shared       bool        `json:"shared"`
+	Linked       *linkedUser `json:"linked"`
+	TheirBalance *int64      `json:"theirBalance"`
+}
+
+type linkedUser struct {
+	Name     string `json:"name"`
+	Username string `json:"username"`
 }
 
 type user struct {
@@ -121,8 +132,14 @@ func (a *api) loadPeople(ctx context.Context, uid int64, onlyID int64) ([]person
 	rows, err := a.db.QueryContext(ctx, `SELECT p.id, p.name, p.phone, p.note, p.color, p.archived,
 		COALESCE((SELECT SUM(`+personEffect+`) FROM transactions t WHERE t.person_id = p.id), 0),
 		COALESCE((SELECT MAX(t.occurred_at) FROM transactions t WHERE t.person_id = p.id), ''),
-		(SELECT COUNT(*) FROM transactions t WHERE t.person_id = p.id)
-		FROM people p WHERE p.user_id = ? AND (? = 0 OR p.id = ?)
+		(SELECT COUNT(*) FROM transactions t WHERE t.person_id = p.id),
+		EXISTS (SELECT 1 FROM person_shares s WHERE s.person_id = p.id),
+		lu.name, lu.username,
+		CASE WHEN lp.id IS NOT NULL THEN -COALESCE((SELECT SUM(`+personEffect+`) FROM transactions t WHERE t.person_id = lp.id), 0) END
+		FROM people p
+		LEFT JOIN people lp ON lp.id = p.linked_person_id
+		LEFT JOIN users lu ON lu.id = lp.user_id
+		WHERE p.user_id = ? AND (? = 0 OR p.id = ?)
 		ORDER BY p.archived, p.name COLLATE NOCASE`, uid, onlyID, onlyID)
 	if err != nil {
 		return nil, err
@@ -131,8 +148,13 @@ func (a *api) loadPeople(ctx context.Context, uid int64, onlyID int64) ([]person
 	out := []person{}
 	for rows.Next() {
 		var x person
-		if err := rows.Scan(&x.ID, &x.Name, &x.Phone, &x.Note, &x.Color, &x.Archived, &x.Balance, &x.LastActivity, &x.TxCount); err != nil {
+		var linkedName, linkedUsername *string
+		if err := rows.Scan(&x.ID, &x.Name, &x.Phone, &x.Note, &x.Color, &x.Archived, &x.Balance, &x.LastActivity, &x.TxCount,
+			&x.Shared, &linkedName, &linkedUsername, &x.TheirBalance); err != nil {
 			return nil, err
+		}
+		if linkedName != nil && linkedUsername != nil {
+			x.Linked = &linkedUser{Name: *linkedName, Username: *linkedUsername}
 		}
 		out = append(out, x)
 	}

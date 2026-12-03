@@ -511,6 +511,41 @@ var migrations = []string{
 	CREATE UNIQUE INDEX work_bills_cycle ON work_bills(user_id, source, source_id, period) WHERE source != 'manual';
 	CREATE INDEX work_bills_user ON work_bills(user_id, status, due_on);
 	CREATE INDEX work_bills_client ON work_bills(client_id);`,
+
+	// Friends (friends.go): a Person can be shared with a read-only link,
+	// and linked to the matching Person in a friend's Kosh. linked_person_id
+	// is set on both sides. pair_id is the friend's copy of a loan entry; a
+	// pair is real only while both entries point at each other, so a deleted
+	// entry (or a reused id) shows up as a broken pair. It has no foreign key
+	// on purpose: the friend must see that the entry is gone. pair_sig is
+	// what the entry said when both sides last agreed ('' if they never
+	// did), so a change shows to the side that didn't make it.
+	//
+	// person_shares.token is kept as is so the link can be shown again.
+	// friend_dismissals remembers what you chose to ignore, by the friend's
+	// entry and what it said then; it shows again if that changes.
+	`ALTER TABLE people ADD COLUMN linked_person_id INTEGER REFERENCES people(id) ON DELETE SET NULL;
+	CREATE UNIQUE INDEX people_linked ON people(linked_person_id) WHERE linked_person_id IS NOT NULL;
+	ALTER TABLE transactions ADD COLUMN pair_id INTEGER;
+	ALTER TABLE transactions ADD COLUMN pair_sig TEXT NOT NULL DEFAULT '';
+	CREATE INDEX transactions_pair ON transactions(pair_id) WHERE pair_id IS NOT NULL;
+	CREATE INDEX transactions_lost_from ON transactions(lost_from_person_id) WHERE lost_from_person_id IS NOT NULL;
+
+	CREATE TABLE person_shares (
+		person_id INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		token TEXT NOT NULL UNIQUE,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX person_shares_user ON person_shares(user_id);
+
+	CREATE TABLE friend_dismissals (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		tx_id INTEGER NOT NULL,
+		key TEXT NOT NULL,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		PRIMARY KEY (user_id, tx_id)
+	);`,
 }
 
 func migrate(db *sql.DB) error {

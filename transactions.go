@@ -75,8 +75,9 @@ var txSources = map[string]bool{"manual": true, "upi-scan": true, "sms": true, "
 
 // storedSources are set only by Kosh itself: "import" (another app's export,
 // import.go) and "statement" (a bank statement, statements.go). An entry
-// keeps its source when it's edited, so these must stay valid too.
-var storedSources = map[string]bool{"import": true, "statement": true}
+// keeps its source when it's edited, so these must stay valid too. "friend"
+// is an entry added from a linked friend's (friends.go).
+var storedSources = map[string]bool{"import": true, "statement": true, "friend": true}
 
 // checkSource rejects a source the client may not set.
 func (in txInput) checkSource() error {
@@ -389,7 +390,7 @@ func (a *api) updateTransaction(w http.ResponseWriter, r *http.Request, uid int6
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(r.Context(), `UPDATE transactions SET kind = ?, amount = ?, account_id = ?, to_account_id = ?, category_id = ?,
 		person_id = ?, note = ?, occurred_at = ?, source = ?, payee = ?,
-		lost_from_person_id = CASE WHEN ? = 'expense' THEN lost_from_person_id END, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND user_id = ?`,
+		lost_from_person_id = CASE WHEN kind = ? THEN lost_from_person_id END, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND user_id = ?`,
 		t.Kind, t.Amount, t.AccountID, t.ToAccountID, t.CategoryID, t.PersonID, t.Note, t.OccurredAt, t.Source, t.Payee, t.Kind, id, uid); err != nil {
 		serverError(w, err)
 		return

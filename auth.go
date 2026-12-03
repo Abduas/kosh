@@ -39,6 +39,10 @@ func (a *api) authed(h authedHandler) http.HandlerFunc {
 			return
 		}
 		h(w, r, uid)
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			// Anything you change may be something a linked friend should hear about.
+			a.nudgeFriends(uid)
+		}
 	}
 }
 

@@ -607,6 +607,9 @@ func (a *api) runTool(ctx context.Context, c agentCaller, name string, args map[
 	if args == nil {
 		args = map[string]any{}
 	}
+	if t.write {
+		defer a.nudgeFriends(c.uid)
+	}
 	a.db.ExecContext(ctx, `UPDATE agent_connections SET last_used_at = ? WHERE id = ?`, time.Now().UTC().Format(timeLayout), c.connID)
 	return t.run(ctx, a, c, args)
 }

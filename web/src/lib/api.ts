@@ -99,6 +99,50 @@ export type Person = {
   balance: number // positive: they owe you
   lastActivity: string
   txCount: number
+  /** A share link is on (friends.go). */
+  shared: boolean
+  /** Their own Kosh is linked: who signed in to it. */
+  linked: { name: string; username: string } | null
+  /** What their Kosh says, from your side like balance; null when not linked. */
+  theirBalance: number | null
+}
+
+// ---- Friends: share links and linked People ----
+
+/** A loan entry as Kosh shares it. wrote-off: a loan let go; forgiven: a debt you were let off. */
+export type LoanKind = 'lend' | 'borrow' | 'collect' | 'repay' | 'wrote-off' | 'forgiven'
+
+export type LoanEntry = { id: number; kind: LoanKind; amount: number; occurredAt: string; note: string; accountId?: number }
+
+/**
+ * Something a linked friend has that you don't. theirs reads as it would in
+ * your Kosh (they lent, so you borrowed). match is a guess at the same entry
+ * already in yours.
+ */
+export type FriendItem = {
+  type: 'new' | 'changed' | 'removed'
+  personId: number
+  theirs?: LoanEntry
+  mine?: LoanEntry
+  match?: LoanEntry
+}
+
+export type ShareView = {
+  /** Who shared it. */
+  from: string
+  /** Positive: you owe them. */
+  balance: number
+  entries: { kind: LoanKind; amount: number; occurredAt: string; note: string }[]
+  more: boolean
+  /** Someone has linked it to their Kosh already. */
+  linked: boolean
+  /** Only when signed in. */
+  viewer?: {
+    name: string
+    self: boolean
+    linkedPersonId: number | null
+    people?: { id: number; name: string; color: string; linked: boolean }[]
+  }
 }
 
 export type Transaction = {

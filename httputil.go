@@ -19,6 +19,9 @@ type api struct {
 	captures *limiter // messages from each capture link
 	merges   *mergeOffers
 
+	shareEmails *limiter // share links sent by email, per person a day
+	nudges      nudges   // telling linked friends about changes (friends.go)
+
 	// The app's API as agents reach it (kosh_api in agent_manage.go).
 	koshMuxOnce sync.Once
 	koshMuxVal  *http.ServeMux

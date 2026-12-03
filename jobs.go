@@ -20,6 +20,9 @@ var jobs = map[string]func(ctx context.Context, db *sql.DB) (string, error){
 	"vehicle-reminders": vehicleReminders,
 	// Looks every domain up: expiry, registrar, locks. Schedule: CRON_TZ=Asia/Kolkata 0 8 * * *
 	"work-checks": workChecks,
+	// Tells people what linked friends added or changed, if the app didn't
+	// already (friends.go). Schedule: */15 * * * *
+	"friend-updates": friendUpdates,
 }
 
 // cleanupSessions deletes expired sign-ins. Suggested schedule: daily.

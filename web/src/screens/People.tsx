@@ -1,9 +1,10 @@
 import { motion } from 'motion/react'
 import { useMutation } from '@tanstack/react-query'
-import { BellRing, Check, HandCoins, Pencil, Phone, Plus, UserPlus, UserX, Users } from 'lucide-react'
+import { BellRing, Check, ChevronRight, HandCoins, Link2, Pencil, Phone, Plus, Share2, UserPlus, UserX, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { MoneyInput, PersonSheet } from '../components/Forms'
+import { FriendUpdates, ShareSheet, TheirSide } from '../components/Friends'
 import { Amount, BigAmount } from '../components/Money'
 import { TxList } from '../components/TxList'
 import { Sheet } from '../components/Sheet'
@@ -11,7 +12,7 @@ import { Avatar, Button, Card, Chip, EmptyState, Field, IconButton, ScreenHeader
 import { api, errorMessage, type Person } from '../lib/api'
 import { money, relativeDays } from '../lib/format'
 import { haptic } from '../lib/look'
-import { invalidateMoney, useData, useTransactions } from '../lib/queries'
+import { invalidateMoney, useData, useFriendUpdates, useTransactions } from '../lib/queries'
 import { navigate } from '../lib/router'
 import { openComposer } from '../lib/store'
 
@@ -37,6 +38,15 @@ export function People() {
     return filtered.sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance) || (b.lastActivity || '').localeCompare(a.lastActivity || ''))
   }, [d.people, filter])
   const archived = d.people.filter((p) => p.archived)
+  const updates = useFriendUpdates(d.people.some((p) => p.linked)).data ?? []
+  const updatesBy = useMemo(() => {
+    const by = new Map<number, number>()
+    for (const it of updates) by.set(it.personId, (by.get(it.personId) ?? 0) + 1)
+    return [...by].flatMap(([id, n]) => {
+      const p = d.peopleById.get(id)
+      return p ? [{ p, n }] : []
+    })
+  }, [updates, d.peopleById])
 
   return (
     <div>
@@ -72,6 +82,19 @@ export function People() {
           <Plus className="size-4 text-pos" /> Borrow
         </button>
       </div>
+
+      {updatesBy.map(({ p, n }) => (
+        <button key={p.id} onClick={() => navigate(`/people/${p.id}`)} className="press mt-5 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3 text-left">
+          <Avatar name={p.name} color={p.color} size={36} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-semibold tracking-tight">
+              {n} {n === 1 ? 'update' : 'updates'} from {p.name.split(' ')[0]}
+            </span>
+            <span className="block text-[12px] text-ink-3">Entries in their Kosh to check against yours</span>
+          </span>
+          <ChevronRight className="size-4 text-ink-3" />
+        </button>
+      ))}
 
       {d.people.filter((p) => !p.archived).length > 5 && (
         <Segmented
@@ -116,7 +139,10 @@ export function People() {
                 >
                   <Avatar name={p.name} color={p.color} size={44} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[15px] font-semibold tracking-tight">{p.name}</p>
+                    <p className="flex items-center gap-1.5 truncate text-[15px] font-semibold tracking-tight">
+                      {p.name}
+                      {p.linked && <Link2 className="size-3.5 shrink-0 text-ink-3" aria-label="Linked" />}
+                    </p>
                     <p className="truncate text-[13px] text-ink-3">{p.lastActivity ? `Last activity ${relativeDays(p.lastActivity.slice(0, 10))}` : 'No transactions yet'}</p>
                   </div>
                   <div className="text-right">
@@ -149,6 +175,8 @@ export function PersonDetail({ id }: { id: number }) {
   const p = d.peopleById.get(id)
   const [editing, setEditing] = useState(false)
   const [writingOff, setWritingOff] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const updates = useFriendUpdates(!!p?.linked).data?.filter((it) => it.personId === id) ?? []
   const tx = useTransactions({ person: id })
   const items = useMemo(() => tx.data?.pages.flatMap((pg) => pg.items) ?? [], [tx.data])
 
@@ -189,9 +217,14 @@ export function PersonDetail({ id }: { id: number }) {
         title=""
         back="/people"
         actions={
-          <IconButton label="Edit person" onClick={() => setEditing(true)} className="bg-surface shadow-card">
-            <Pencil className="size-[18px]" />
-          </IconButton>
+          <div className="flex gap-2">
+            <IconButton label={`Share with ${p.name}`} onClick={() => setSharing(true)} className="bg-surface shadow-card">
+              {p.linked ? <Link2 className="size-[18px] text-pos" /> : <Share2 className="size-[18px]" />}
+            </IconButton>
+            <IconButton label="Edit person" onClick={() => setEditing(true)} className="bg-surface shadow-card">
+              <Pencil className="size-[18px]" />
+            </IconButton>
+          </div>
         }
       />
 
@@ -217,8 +250,11 @@ export function PersonDetail({ id }: { id: number }) {
           <div className={cn('text-[46px] font-bold leading-tight tracking-[-0.04em]', settled ? 'text-ink-3' : owesYou ? 'text-pos' : 'text-neg')}>
             {settled ? <Check className="mx-auto my-2 size-12" strokeWidth={2.5} /> : <BigAmount value={Math.abs(p.balance)} />}
           </div>
+          <TheirSide person={p} />
         </div>
       </motion.div>
+
+      <FriendUpdates items={updates} person={p} />
 
       <div className="mt-6 grid grid-cols-2 gap-2">
         {!settled && (
@@ -263,6 +299,7 @@ export function PersonDetail({ id }: { id: number }) {
       )}
 
       <PersonSheet open={editing} onOpenChange={setEditing} person={p} />
+      <ShareSheet person={p} open={sharing} onOpenChange={setSharing} />
       <Sheet
         open={writingOff}
         onOpenChange={setWritingOff}

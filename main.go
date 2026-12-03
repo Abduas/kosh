@@ -58,7 +58,7 @@ func main() {
 // newServer wires every route. It's separate from main so tests can run the
 // whole API against a temporary database.
 func newServer(db *sql.DB) http.Handler {
-	a := &api{db: db, limiter: newLoginLimiter(), signups: newSignupLimiter(), captures: newCaptureLimiter(), merges: newMergeOffers()}
+	a := &api{db: db, limiter: newLoginLimiter(), signups: newSignupLimiter(), captures: newCaptureLimiter(), merges: newMergeOffers(), shareEmails: newLimiter(24*time.Hour, 10)}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /privacy", servePrivacy)
@@ -107,6 +107,18 @@ func newServer(db *sql.DB) http.Handler {
 	mux.HandleFunc("PATCH /api/people/{id}", a.authed(a.updatePerson))
 	mux.HandleFunc("DELETE /api/people/{id}", a.authed(a.deletePerson))
 	mux.HandleFunc("POST /api/people/{id}/write-off", a.authed(a.writeOffLoan))
+
+	// Friends (friends.go): share links, linking with a friend's Kosh, and
+	// what a linked friend has that you don't. /api/share/{token} needs no
+	// sign-in: it's the page behind the link.
+	mux.HandleFunc("POST /api/people/{id}/share", a.authed(a.sharePerson))
+	mux.HandleFunc("DELETE /api/people/{id}/share", a.authed(a.stopSharing))
+	mux.HandleFunc("POST /api/people/{id}/share/email", a.authed(a.emailShare))
+	mux.HandleFunc("DELETE /api/people/{id}/link", a.authed(a.unlinkPerson))
+	mux.HandleFunc("GET /api/share/{token}", a.viewShare)
+	mux.HandleFunc("POST /api/share/{token}/link", a.authed(a.linkShare))
+	mux.HandleFunc("GET /api/friends", a.authed(a.listFriendUpdates))
+	mux.HandleFunc("POST /api/friends/resolve", a.authed(a.resolveFriendUpdate))
 
 	mux.HandleFunc("GET /api/transactions", a.authed(a.listTransactions))
 	mux.HandleFunc("POST /api/transactions", a.authed(a.createTransaction))

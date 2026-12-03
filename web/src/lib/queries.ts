@@ -12,6 +12,7 @@ import {
   type Budget,
   type Capture,
   type Category,
+  type FriendItem,
   type Garage,
   type Insights,
   type InterestSummary,
@@ -164,7 +165,7 @@ export function useInterest() {
 
 /** Money changed: refresh balances, lists and charts. */
 export function invalidateMoney() {
-  for (const key of ['bootstrap', 'tx', 'insights', 'balance', 'budgets', 'captures', 'garage', 'interest']) {
+  for (const key of ['bootstrap', 'tx', 'insights', 'balance', 'budgets', 'captures', 'garage', 'interest', 'friends']) {
     queryClient.invalidateQueries({ queryKey: [key] })
   }
 }
@@ -216,6 +217,27 @@ export function useDeleteTx() {
         },
       })
     },
+  })
+}
+
+// ---- Friends: what linked friends have that you don't ----
+
+/** Only asks when someone is linked. Checks again when the app comes back. */
+export function useFriendUpdates(enabled: boolean) {
+  return useQuery({
+    queryKey: ['friends'],
+    queryFn: () => api<{ items: FriendItem[] }>('GET', '/api/friends').then((r) => r.items),
+    enabled,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+  })
+}
+
+export function useResolveFriend() {
+  return useMutation({
+    mutationFn: (body: { action: 'add' | 'match' | 'update' | 'dismiss' | 'keep' | 'delete'; theirId?: number; mineId?: number; accountId?: number }) =>
+      api('POST', '/api/friends/resolve', body),
+    onSettled: invalidateMoney,
   })
 }
 
