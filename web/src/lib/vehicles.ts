@@ -188,23 +188,28 @@ export function needsAttention(g: Garage | undefined, days = SOON_DAYS) {
 
 // ---- Which part of the app a screen belongs to ----
 
-export type Space = 'finance' | 'vehicles'
+export type Space = 'finance' | 'vehicles' | 'work'
 
 const vehiclePaths = ['/garage', '/due', '/logs', '/papers']
 
 export function spaceOfPath(path: string): Space | null {
   if (vehiclePaths.some((p) => path === p || path.startsWith(p + '/'))) return 'vehicles'
+  if (path === '/work' || path.startsWith('/work/')) return 'work'
   if (path.startsWith('/settings') || path === '/members') return null
   return 'finance'
 }
 
 export function lastSpace(): Space {
   try {
-    return localStorage.getItem('kosh:space') === 'vehicles' ? 'vehicles' : 'finance'
+    const s = localStorage.getItem('kosh:space')
+    return s === 'vehicles' || s === 'work' ? s : 'finance'
   } catch {
     return 'finance'
   }
 }
+
+/** The first screen of each space. */
+export const spaceHome: Record<Space, string> = { finance: '/', vehicles: '/garage', work: '/work' }
 
 export function rememberSpace(s: Space) {
   try {

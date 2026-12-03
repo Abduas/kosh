@@ -10,7 +10,7 @@ import { Button, Card, Chip, EmptyState, Glyph, IconButton, ListRow, ScreenHeade
 import type { Garage as GarageData, ServiceRule, Vehicle, VehicleDoc, VehicleLog } from '../lib/api'
 import { dayLabel, money, monthPeriod, ymd } from '../lib/format'
 import { haptic } from '../lib/look'
-import { useData, useGarage, useInsights, useSaveGarage } from '../lib/queries'
+import { useData, useGarage, useInsights, useSaveGarage, useWork } from '../lib/queries'
 import { linkHandler, navigate } from '../lib/router'
 import { openGarageSheet, showPaper } from '../lib/store'
 import {
@@ -20,7 +20,6 @@ import {
   docTypes,
   dueList,
   dueText,
-  hasFinance,
   hasVehicles,
   isCurrent,
   keyDocs,
@@ -30,6 +29,7 @@ import {
   logTitle,
   mileage,
   needsAttention,
+  modulesOf,
   rememberSpace,
   ruleDue,
   ruleEvery,
@@ -37,19 +37,21 @@ import {
   shortDay,
   suggestedRules,
   stateTone,
+  spaceHome,
   vehicleSubtitle,
   type Space,
 } from '../lib/vehicles'
+import { toCollect } from '../lib/work'
 
 // ---- Switching between Money and Vehicles ----
 
-/** The title on each space's first screen; with both in use, it switches between them. */
+/** The title on each space's first screen; with more than one in use, it switches between them. */
 export function SpaceSwitch({ space }: { space: Space }) {
   const d = useData()
   const [open, setOpen] = useState(false)
-  const both = hasFinance(d.user.prefs) && hasVehicles(d.user.prefs)
-  const label = space === 'vehicles' ? 'Vehicles' : 'Money'
-  if (!both) return space === 'vehicles' ? <span className="text-[17px] font-semibold tracking-tight">{label}</span> : null
+  const count = modulesOf(d.user.prefs).length
+  const label = spaceLabels[space]
+  if (count < 2) return space !== 'finance' ? <span className="text-[17px] font-semibold tracking-tight">{label}</span> : null
   return (
     <>
       <button onClick={() => { haptic(6); setOpen(true) }} className="press flex items-center gap-1 rounded-full px-3 py-1.5 text-[17px] font-semibold tracking-tight">
@@ -62,20 +64,24 @@ export function SpaceSwitch({ space }: { space: Space }) {
   )
 }
 
+const spaceLabels: Record<Space, string> = { finance: 'Money', vehicles: 'Vehicles', work: 'Work' }
+
 function SpaceChoices({ current, onDone }: { current: Space; onDone: () => void }) {
   const d = useData()
+  const mods = modulesOf(d.user.prefs)
   const month = monthPeriod(new Date(), d.user.prefs.monthStart ?? 1)
   const spent = useInsights(month.from, month.to).data?.totals.expense
-  const g = useGarage().data
+  const g = useGarage(mods.includes('vehicles')).data
+  const w = useWork(mods.includes('work')).data
   const due = needsAttention(g).length
   const go = (s: Space) => {
     haptic(10)
     rememberSpace(s)
     onDone()
-    if (s !== current) setTimeout(() => navigate(s === 'vehicles' ? '/garage' : '/', { replace: true }), 60)
+    if (s !== current) setTimeout(() => navigate(spaceHome[s], { replace: true }), 60)
   }
   const row = (s: Space, icon: string, color: string, title: string, sub: string) => (
-    <button onClick={() => go(s)} className={cn('press flex w-full items-center gap-3 rounded-[20px] p-3 text-left', current === s ? 'bg-ink text-bg' : 'bg-surface-2')}>
+    <button key={s} onClick={() => go(s)} className={cn('press flex w-full items-center gap-3 rounded-[20px] p-3 text-left', current === s ? 'bg-ink text-bg' : 'bg-surface-2')}>
       <Glyph icon={icon} color={color} size={46} />
       <span className="min-w-0 flex-1">
         <span className="block text-[17px] font-semibold tracking-tight">{title}</span>
@@ -84,10 +90,12 @@ function SpaceChoices({ current, onDone }: { current: Space; onDone: () => void 
     </button>
   )
   const vehicles = g?.vehicles.filter((v) => !v.archived).length ?? 0
+  const collect = toCollect(w)
   return (
     <div className="space-y-2">
-      {row('finance', '💰', '#7C5CFF', 'Money', spent != null ? `${money(spent)} spent this month` : 'Accounts, spending, people')}
-      {row('vehicles', '🚗', '#0EA5E9', 'Vehicles', due ? `${due} ${due === 1 ? 'paper needs' : 'papers need'} attention` : vehicles ? `${vehicles} in your garage` : 'Papers, fuel, service')}
+      {mods.includes('finance') && row('finance', '💰', '#7C5CFF', 'Money', spent != null ? `${money(spent)} spent this month` : 'Accounts, spending, people')}
+      {mods.includes('vehicles') && row('vehicles', '🚗', '#0EA5E9', 'Vehicles', due ? `${due} ${due === 1 ? 'paper needs' : 'papers need'} attention` : vehicles ? `${vehicles} in your garage` : 'Papers, fuel, service')}
+      {mods.includes('work') && row('work', '💼', '#F97316', 'Work', collect.total ? `${money(collect.total)} to collect` : 'Clients, domains, AMCs')}
     </div>
   )
 }

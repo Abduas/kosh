@@ -21,6 +21,13 @@ export type Prefs = {
   modules?: Module[]
   /** Payment apps they use (ids from PAY_APPS), favourite first. */
   payApps?: string[]
+  /** Work: the name on payment requests. */
+  businessName?: string
+  /** Work: charge GST on bills. Only applies with a GSTIN. */
+  gstOn?: boolean
+  gstin?: string
+  /** Percent, like 18. */
+  gstRate?: number
 }
 
 /** An AI agent connected to Kosh: a key they handed it, or an assistant signed in with OAuth. */
@@ -35,7 +42,7 @@ export type AgentConn = {
 
 export type AgentKey = { connection: AgentConn; key: string; link: string; message: string; owner: string }
 
-export type Module = 'finance' | 'vehicles'
+export type Module = 'finance' | 'vehicles' | 'work'
 
 
 export type User = {
@@ -423,3 +430,72 @@ export async function api<T = void>(method: string, path: string, body?: unknown
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : 'Something went wrong'
 }
+
+// ---- Work: clients, projects, renewals, AMCs and bills ----
+
+export type ProjectStatus = 'building' | 'live' | 'paused' | 'handed_over' | 'closed'
+export type ItemKind = 'domain' | 'hosting' | 'ssl' | 'email' | 'server' | 'app_store' | 'software' | 'other'
+/** mine: you pay; bill: you pay and bill the client; client: they pay the provider; amc: in their AMC. */
+export type Billing = 'mine' | 'bill' | 'client' | 'amc'
+
+export type WorkClient = { id: number; name: string; company: string; phone: string; email: string; note: string; color: string; archived: boolean; createdAt: string }
+export type WorkProject = { id: number; clientId: number | null; name: string; url: string; status: ProjectStatus; startedOn: string | null; note: string; createdAt: string }
+export type WorkLogin = { id: number; provider: string; username: string; owner: 'me' | 'client'; clientId: number | null; savedIn: string; twoFactor: boolean; note: string; createdAt: string }
+export type WorkItem = {
+  id: number
+  kind: ItemKind
+  name: string
+  projectId: number | null
+  clientId: number | null
+  provider: string
+  loginId: number | null
+  expiresOn: string | null
+  autoRenew: boolean
+  everyMonths: number
+  cost: number
+  billing: Billing
+  charge: number
+  collectDays: number
+  checkedAt: string | null
+  checkNote: string
+  registrar: string
+  nameservers: string[]
+  domainStatus: string[]
+  registeredOn: string | null
+  note: string
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+}
+export type WorkRenewal = { id: number; itemId: number; renewedOn: string; fromDate: string | null; toDate: string; amount: number; transactionId: number | null; accountId: number | null; source: 'manual' | 'lookup' }
+export type WorkPlan = { id: number; clientId: number; projectId: number | null; title: string; amount: number; everyMonths: number; nextOn: string; active: boolean; note: string; createdAt: string }
+export type WorkBill = {
+  id: number
+  clientId: number
+  projectId: number | null
+  source: 'plan' | 'item' | 'manual'
+  sourceId: number | null
+  period: string
+  title: string
+  amount: number
+  tax: number
+  dueOn: string
+  status: 'open' | 'paid' | 'waived'
+  requestedOn: string | null
+  paidOn: string | null
+  transactionId: number | null
+  accountId: number | null
+  note: string
+  createdAt: string
+}
+export type Work = {
+  today: string
+  clients: WorkClient[]
+  projects: WorkProject[]
+  logins: WorkLogin[]
+  items: WorkItem[]
+  renewals: WorkRenewal[]
+  plans: WorkPlan[]
+  bills: WorkBill[]
+}
+export type DomainInfo = { domain: string; registrar: string; registeredOn: string; expiresOn: string; nameservers: string[]; status: string[] }

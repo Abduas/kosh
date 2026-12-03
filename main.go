@@ -132,6 +132,13 @@ func newServer(db *sql.DB) http.Handler {
 	mux.HandleFunc("PATCH /api/service-rules/{id}", a.authed(a.updateServiceRule))
 	mux.HandleFunc("DELETE /api/service-rules/{id}", a.authed(a.deleteServiceRule))
 
+	// Work: clients, projects, logins, things that renew, AMCs and bills.
+	mux.HandleFunc("GET /api/work", a.authed(a.listWork))
+	mux.HandleFunc("POST /api/work/lookup", a.authed(a.lookupDomain))
+	for _, r := range workRoutes {
+		mux.HandleFunc(r.pattern, a.authed(r.h(a)))
+	}
+
 	// Reminders: Web Push to phones, and a calendar feed (no session: the
 	// calendar app has only the link).
 	mux.HandleFunc("GET /api/push", a.authed(a.pushStatus))

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -689,6 +690,16 @@ func toolOverview(ctx context.Context, a *api, c agentCaller, _ map[string]any) 
 			}
 		}
 		out["vehicles"] = vs
+	}
+	if slices.Contains(prefs.Modules, "work") {
+		if list, err := a.workReminders(ctx, c.uid, reminderToday()); err == nil {
+			due := []string{}
+			for _, it := range sortReminders(list) {
+				due = append(due, it.title)
+			}
+			out["workDueSoon"] = due
+			out["work"] = "Client work (domains, hosting, AMCs, bills): see work_status."
+		}
 	}
 	return out, nil
 }

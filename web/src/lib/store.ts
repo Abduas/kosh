@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { DocType, LogKind, ServiceRule, Transaction, TxKind, Vehicle, VehicleDoc, VehicleLog } from './api'
+import type { DocType, ItemKind, LogKind, ServiceRule, Transaction, TxKind, Vehicle, VehicleDoc, VehicleLog, WorkBill, WorkClient, WorkItem, WorkLogin, WorkPlan, WorkProject } from './api'
 import type { UpiTarget } from './upi'
 
 /** A minimal global store for UI state shared across screens. */
@@ -122,4 +122,27 @@ export function showPaper(doc: VehicleDoc) {
 
 export function closePaper() {
   paperViewer.set({ doc: null })
+}
+
+// ---- Work sheets: add menu and the forms ----
+
+export type WorkSheet =
+  | { kind: 'menu'; clientId?: number }
+  | { kind: 'client'; editing?: WorkClient }
+  | { kind: 'project'; editing?: WorkProject; clientId?: number }
+  | { kind: 'item'; editing?: WorkItem; preset?: { kind?: ItemKind; clientId?: number; projectId?: number } }
+  | { kind: 'renew'; item: WorkItem }
+  | { kind: 'login'; editing?: WorkLogin; clientId?: number; forItem?: number }
+  | { kind: 'plan'; editing?: WorkPlan; clientId?: number; projectId?: number }
+  | { kind: 'bill'; editing?: WorkBill; clientId?: number }
+  | { kind: 'pay'; bill: WorkBill }
+
+export const workSheet = createStore<{ sheet: WorkSheet | null; key: number }>({ sheet: null, key: 0 })
+
+export function openWorkSheet(sheet: WorkSheet) {
+  workSheet.set((s) => ({ sheet, key: s.key + 1 }))
+}
+
+export function closeWorkSheet() {
+  workSheet.set((s) => ({ ...s, sheet: null }))
 }

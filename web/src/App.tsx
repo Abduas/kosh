@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { CalendarClock, Car, ChartPie, FileText, History, House, Plus, Users, Wallet, Target, Tag, Settings as SettingsIcon } from 'lucide-react'
+import { Briefcase, CalendarClock, Car, ChartPie, Contact, FileText, Globe, History, House, Plus, ReceiptText, Users, Wallet, Target, Tag, Settings as SettingsIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { Toaster } from 'sonner'
 import { Composer } from './components/Composer'
 import { GarageSheets } from './components/VehicleForms'
+import { WorkSheets } from './components/WorkForms'
 import { PaperViewerHost } from './components/PaperViewer'
 import { syncPapers } from './lib/offline'
 import { PaymentCheck } from './components/PaymentCheck'
@@ -14,8 +15,8 @@ import { setCurrency } from './lib/format'
 import { haptic, useLook } from './lib/look'
 import { clearLocalData, clearSignedInData, useBootstrap, useData, useGarage } from './lib/queries'
 import { clearParam, linkHandler, match, navigate, useBackToClose, useLocation } from './lib/router'
-import { closeScanner, composer, openComposer, openGarageSheet, openScanner, scanner } from './lib/store'
-import { currentDocs, hasFinance, hasVehicles, lastSpace, rememberSpace, spaceOfPath, type Space } from './lib/vehicles'
+import { closeScanner, composer, openComposer, openGarageSheet, openScanner, openWorkSheet, scanner } from './lib/store'
+import { currentDocs, lastSpace, modulesOf, rememberSpace, spaceHome, spaceOfPath, type Space } from './lib/vehicles'
 import { launchScanEnabled, readPending } from './lib/upi'
 import { AccountDetail, Accounts } from './screens/Accounts'
 import { AuthScreen } from './screens/Auth'
@@ -34,6 +35,7 @@ import { InterestScreen } from './screens/Interest'
 import { StatementScreen } from './screens/Statement'
 import { Due, Garage, Logs, Papers, VehicleDetail } from './screens/Garage'
 import { AgentsScreen } from './screens/Agents'
+import { Bills, ClientDetail, Clients, ItemDetail, ProjectDetail, Renewals, WorkHome } from './screens/Work'
 
 export function App() {
   const status = useQuery({
@@ -173,24 +175,38 @@ const vehicleTabs: Tab[] = [
   { to: '/papers', label: 'Papers', icon: FileText },
 ]
 
+const workTabs: Tab[] = [
+  { to: '/work', label: 'Work', icon: Briefcase },
+  { to: '/work/clients', label: 'Clients', icon: Contact },
+  { to: '/work/renewals', label: 'Renewals', icon: Globe },
+  { to: '/work/bills', label: 'Bills', icon: ReceiptText },
+]
+
 const financeMore: Tab[] = [
   { to: '/budgets', label: 'Budgets', icon: Target },
   { to: '/categories', label: 'Categories', icon: Tag },
 ]
 
 function isActive(to: string, path: string) {
-  return to === '/' ? path === '/' || path === '/activity' : path === to || path.startsWith(to + '/')
+  if (to === '/') return path === '/' || path === '/activity'
+  // Work's first tab owns only itself; the others own their detail pages.
+  if (to === '/work') return path === '/work' || path.startsWith('/work/projects/')
+  if (to === '/work/clients') return path === to || path.startsWith(to + '/')
+  if (to === '/work/renewals') return path === to || path.startsWith('/work/items/')
+  return path === to || path.startsWith(to + '/')
 }
 
 function Shell() {
   const { path, search } = useLocation()
   const prefs = useData().user.prefs
-  const finance = hasFinance(prefs)
-  const vehicles = hasVehicles(prefs)
-  // Money and Vehicles each have their own tabs; Settings keeps the last one's.
+  const mods = modulesOf(prefs)
+  const finance = mods.includes('finance')
+  const vehicles = mods.includes('vehicles')
+  const work = mods.includes('work')
+  // Money, Vehicles and Work each have their own tabs; Settings keeps the last one's.
   const pathSpace = spaceOfPath(path)
   const preferred: Space = pathSpace ?? lastSpace()
-  const space: Space = preferred === 'vehicles' ? (vehicles ? 'vehicles' : 'finance') : finance ? 'finance' : 'vehicles'
+  const space: Space = mods.includes(preferred) ? preferred : finance ? 'finance' : mods[0]
   useEffect(() => {
     if (pathSpace) rememberSpace(pathSpace)
   }, [pathSpace])
@@ -200,10 +216,10 @@ function Shell() {
   useEffect(() => {
     const first = !launched.current
     launched.current = true
-    if (pathSpace === 'vehicles' && !vehicles) navigate('/', { replace: true })
-    else if (pathSpace === 'finance' && !finance) navigate('/garage', { replace: true })
-    else if (first && path === '/' && vehicles && lastSpace() === 'vehicles' && !search.toString()) navigate('/garage', { replace: true })
-  }, [path, pathSpace, finance, vehicles]) // eslint-disable-line react-hooks/exhaustive-deps
+    const last = lastSpace()
+    if (pathSpace && !mods.includes(pathSpace)) navigate(spaceHome[space], { replace: true })
+    else if (first && path === '/' && last !== 'finance' && mods.includes(last) && !search.toString()) navigate(spaceHome[last], { replace: true })
+  }, [path, pathSpace, mods.join()]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep a copy of each current paper on the phone, for showing offline.
   const garage = useGarage(vehicles).data
@@ -211,8 +227,9 @@ function Shell() {
     if (garage && navigator.onLine) syncPapers(currentDocs(garage.documents)).catch(() => {})
   }, [garage])
 
-  const add = () => (space === 'vehicles' ? openGarageSheet({ kind: 'menu' }) : openComposer())
-  const tabs = space === 'vehicles' ? vehicleTabs : financeTabs
+  const add = () => (space === 'vehicles' ? openGarageSheet({ kind: 'menu' }) : space === 'work' ? openWorkSheet({ kind: 'menu' }) : openComposer())
+  const tabs = space === 'vehicles' ? vehicleTabs : space === 'work' ? workTabs : financeTabs
+  const addLabel = space === 'vehicles' ? 'Add to garage' : space === 'work' ? 'Add to work' : 'Add transaction'
 
   // Home-screen shortcuts: /?add=expense, /people?add=lend, /?scan=1
   useEffect(() => {
@@ -288,11 +305,20 @@ function Shell() {
   else if (path === '/due') screen = <Due />
   else if (path === '/logs') screen = <Logs />
   else if (path === '/papers') screen = <Papers />
-  else screen = finance ? <Home /> : <Garage />
+  else if (path === '/work') screen = <WorkHome />
+  else if (path === '/work/clients') screen = <Clients />
+  else if ((params = match('/work/clients/:id', path))) screen = <ClientDetail id={Number(params.id)} />
+  else if ((params = match('/work/projects/:id', path))) screen = <ProjectDetail id={Number(params.id)} />
+  else if (path === '/work/renewals') screen = <Renewals />
+  else if ((params = match('/work/items/:id', path))) screen = <ItemDetail id={Number(params.id)} />
+  else if (path === '/work/bills') screen = <Bills />
+  else screen = finance ? <Home /> : vehicles ? <Garage /> : <WorkHome />
 
+  const titled = mods.length > 1
   const sideGroups: { title?: string; links: Tab[] }[] = [
-    ...(finance ? [{ title: vehicles ? 'Money' : undefined, links: [...financeTabs, ...financeMore] }] : []),
-    ...(vehicles ? [{ title: finance ? 'Vehicles' : undefined, links: vehicleTabs }] : []),
+    ...(finance ? [{ title: titled ? 'Money' : undefined, links: [...financeTabs, ...financeMore] }] : []),
+    ...(vehicles ? [{ title: titled ? 'Vehicles' : undefined, links: vehicleTabs }] : []),
+    ...(work ? [{ title: titled ? 'Work' : undefined, links: workTabs }] : []),
     { links: [{ to: '/settings', label: 'Settings', icon: SettingsIcon }] },
   ]
 
@@ -308,7 +334,7 @@ function Shell() {
           onClick={add}
           className="press mb-6 flex h-11 items-center justify-center gap-2 rounded-2xl bg-accent font-semibold text-white shadow-[0_10px_30px_-12px_var(--accent)]"
         >
-          <Plus className="size-5" strokeWidth={2.5} /> {space === 'vehicles' ? 'Add to garage' : 'New transaction'}
+          <Plus className="size-5" strokeWidth={2.5} /> {space === 'vehicles' ? 'Add to garage' : space === 'work' ? 'Add to work' : 'New transaction'}
           <kbd className="ml-1 rounded-md bg-white/20 px-1.5 text-[11px] font-semibold">N</kbd>
         </button>
         <nav className="space-y-4">
@@ -349,9 +375,10 @@ function Shell() {
         </AnimatePresence>
       </main>
 
-      <TabBar path={path} tabs={tabs} onAdd={add} addLabel={space === 'vehicles' ? 'Add to garage' : 'Add transaction'} />
+      <TabBar path={path} tabs={tabs} onAdd={add} addLabel={addLabel} />
       <Composer />
       <GarageSheets />
+      <WorkSheets />
       <PaperViewerHost />
       <ScannerHost />
       <PaymentCheck />

@@ -21,6 +21,7 @@ import {
   type TxInput,
   type TxPage,
   type User,
+  type Work,
 } from './api'
 import { ymd } from './format'
 import { forgetPapers } from './offline'
@@ -333,4 +334,41 @@ export async function uploadDocFile(id: number, file: File) {
     throw new ApiError(res.status, msg)
   }
   queryClient.invalidateQueries({ queryKey: ['garage'] })
+}
+
+// ---- Work ----
+
+export function useWork(enabled = true) {
+  return useQuery({ queryKey: ['work'], queryFn: () => api<Work>('GET', '/api/work'), enabled })
+}
+
+/** Paying a bill or a renewal also changes Money, so refresh both. */
+export function invalidateWork() {
+  queryClient.invalidateQueries({ queryKey: ['work'] })
+  invalidateMoney()
+}
+
+export type WorkEntity = 'clients' | 'projects' | 'logins' | 'items' | 'plans' | 'bills'
+
+export function useSaveWork<T>(entity: WorkEntity) {
+  return useMutation({
+    mutationFn: ({ id, body }: { id?: number; body: Record<string, unknown> }) =>
+      id ? api<T>('PATCH', `/api/work/${entity}/${id}`, body) : api<T>('POST', `/api/work/${entity}`, body),
+    onSuccess: invalidateWork,
+  })
+}
+
+export function useDeleteWork(entity: WorkEntity) {
+  return useMutation({
+    mutationFn: (id: number) => api('DELETE', `/api/work/${entity}/${id}`),
+    onSuccess: invalidateWork,
+  })
+}
+
+/** POST /api/work/{entity}/{id}/{action}: renew, check, pay, unpay, requested. */
+export function useWorkAction<T>(entity: 'items' | 'bills', action: string) {
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body?: Record<string, unknown> }) => api<T>('POST', `/api/work/${entity}/${id}/${action}`, body ?? {}),
+    onSuccess: invalidateWork,
+  })
 }

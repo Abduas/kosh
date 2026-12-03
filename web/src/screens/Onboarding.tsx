@@ -7,7 +7,7 @@ import { Button, Glyph, TextInput, cn } from '../components/ui'
 import { api, errorMessage, type Module, type VehicleKind } from '../lib/api'
 import { invalidateMoney, queryClient, useData, useUpdateMe } from '../lib/queries'
 import { navigate } from '../lib/router'
-import { rememberSpace, vehicleKinds } from '../lib/vehicles'
+import { rememberSpace, spaceHome, vehicleKinds } from '../lib/vehicles'
 import { PAY_APPS, adoptFavourite } from '../lib/payapps'
 import { AGENTS, type AgentKind } from './Agents'
 import { IMPORT_APPS, OTHER_SOURCES, findImportApp } from '../lib/importapps'
@@ -54,19 +54,20 @@ export function Onboarding() {
     setModules((list) => {
       const on = list.includes(m)
       if (on && list.length === 1) return list
-      return on ? list.filter((x) => x !== m) : (['finance', 'vehicles'] as Module[]).filter((x) => x === m || list.includes(x))
+      return on ? list.filter((x) => x !== m) : (['finance', 'vehicles', 'work'] as Module[]).filter((x) => x === m || list.includes(x))
     })
 
   const done = async () => {
     // Save the flag first, so the refresh below can't bring back an older copy without it.
-    rememberSpace(modules.includes('finance') ? 'finance' : 'vehicles')
+    rememberSpace(modules[0])
     adoptFavourite(payApps)
     await updateMe.mutateAsync({ prefs: { onboarded: true, modules, ...(payApps.length ? { payApps } : {}) } })
     invalidateMoney()
     queryClient.invalidateQueries({ queryKey: ['garage'] })
+    queryClient.invalidateQueries({ queryKey: ['work'] })
     if (from && modules.includes('finance')) navigate(`/settings/import?from=${from.id}`, { replace: true })
     else if (agent) navigate(`/settings/agents?connect=${agent}`, { replace: true })
-    else if (!modules.includes('finance')) navigate('/garage', { replace: true })
+    else if (!modules.includes('finance')) navigate(spaceHome[modules[0]], { replace: true })
   }
 
   const finish = async () => {
@@ -102,9 +103,9 @@ export function Onboarding() {
   }
 
   const skip = () => {
-    rememberSpace(modules.includes('finance') ? 'finance' : 'vehicles')
+    rememberSpace(modules[0])
     updateMe.mutate({ prefs: { onboarded: true, modules } })
-    if (!modules.includes('finance')) navigate('/garage', { replace: true })
+    if (!modules.includes('finance')) navigate(spaceHome[modules[0]], { replace: true })
   }
 
   const primary = (label: ReactNode) =>
@@ -145,10 +146,11 @@ export function Onboarding() {
               <h1 className="mt-10 text-[32px] font-bold leading-tight tracking-[-0.03em]">
                 Hi {d.user.name.split(' ')[0]} 👋<br />What's Kosh for?
               </h1>
-              <p className="mt-2 text-[15px] text-ink-2">Pick one or both. You can change this later in Settings.</p>
+              <p className="mt-2 text-[15px] text-ink-2">Pick any. You can change this later in Settings.</p>
               <div className="mt-8 space-y-3">
                 <ModuleTile on={modules.includes('finance')} onClick={() => toggleModule('finance')} icon="💰" color="#7C5CFF" title="Money" body="Accounts, spending, budgets, money lent and borrowed" />
                 <ModuleTile on={modules.includes('vehicles')} onClick={() => toggleModule('vehicles')} icon="🚗" color="#0EA5E9" title="Vehicles" body="Insurance, PUC and tax reminders, fuel, mileage and service" />
+                <ModuleTile on={modules.includes('work')} onClick={() => toggleModule('work')} icon="💼" color="#F97316" title="Client work" body="Clients, domains and hosting with expiry reminders, AMCs and payments due" />
               </div>
               <div className="mt-auto flex pt-8">{primary('Continue')}</div>
             </>

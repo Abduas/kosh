@@ -370,6 +370,147 @@ var migrations = []string{
 	// A loan written off as an expense remembers who it was lent to
 	// (writeoff.go), so it stays in that person's history.
 	`ALTER TABLE transactions ADD COLUMN lost_from_person_id INTEGER REFERENCES people(id) ON DELETE SET NULL;`,
+
+	// Work (work.go): clients you build for, their projects, the accounts
+	// things are registered under, everything that renews (domains, hosting,
+	// SSL…), AMCs and other recurring charges, and the bills they make.
+	//
+	// work_logins never holds a password: only which account it is and where
+	// the password is kept.
+	//
+	// A bill made from an AMC or a renewal is unique per cycle (period), so
+	// making bills again, from a retried job or two phones at once, never
+	// bills a client twice. source_id has no foreign key: a bill outlives the
+	// AMC or item it came from. Money is in paise; dates are YYYY-MM-DD.
+	`CREATE TABLE work_clients (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		company TEXT NOT NULL DEFAULT '',
+		phone TEXT NOT NULL DEFAULT '',
+		email TEXT NOT NULL DEFAULT '',
+		note TEXT NOT NULL DEFAULT '',
+		color TEXT NOT NULL,
+		archived INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX work_clients_user ON work_clients(user_id);
+
+	CREATE TABLE work_projects (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		client_id INTEGER REFERENCES work_clients(id) ON DELETE SET NULL,
+		name TEXT NOT NULL,
+		url TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'live' CHECK (status IN ('building', 'live', 'paused', 'handed_over', 'closed')),
+		started_on TEXT,
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX work_projects_user ON work_projects(user_id);
+	CREATE INDEX work_projects_client ON work_projects(client_id);
+
+	CREATE TABLE work_logins (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		provider TEXT NOT NULL,
+		username TEXT NOT NULL DEFAULT '',
+		owner TEXT NOT NULL DEFAULT 'me' CHECK (owner IN ('me', 'client')),
+		client_id INTEGER REFERENCES work_clients(id) ON DELETE SET NULL,
+		saved_in TEXT NOT NULL DEFAULT '',
+		two_factor INTEGER NOT NULL DEFAULT 0,
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX work_logins_user ON work_logins(user_id);
+
+	-- billing: mine (you pay, nobody is billed), bill (you pay, then bill
+	-- the client charge, collect_days before it expires), client (the client
+	-- pays the provider), amc (covered by their AMC).
+	CREATE TABLE work_items (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		kind TEXT NOT NULL CHECK (kind IN ('domain', 'hosting', 'ssl', 'email', 'server', 'app_store', 'software', 'other')),
+		name TEXT NOT NULL,
+		project_id INTEGER REFERENCES work_projects(id) ON DELETE SET NULL,
+		client_id INTEGER REFERENCES work_clients(id) ON DELETE SET NULL,
+		provider TEXT NOT NULL DEFAULT '',
+		login_id INTEGER REFERENCES work_logins(id) ON DELETE SET NULL,
+		expires_on TEXT,
+		auto_renew INTEGER NOT NULL DEFAULT 0,
+		every_months INTEGER NOT NULL DEFAULT 12 CHECK (every_months BETWEEN 1 AND 120),
+		cost INTEGER NOT NULL DEFAULT 0 CHECK (cost >= 0),
+		billing TEXT NOT NULL DEFAULT 'mine' CHECK (billing IN ('mine', 'bill', 'client', 'amc')),
+		charge INTEGER NOT NULL DEFAULT 0 CHECK (charge >= 0),
+		collect_days INTEGER NOT NULL DEFAULT 30 CHECK (collect_days BETWEEN 0 AND 180),
+		checked_at TEXT,
+		check_note TEXT NOT NULL DEFAULT '',
+		registrar TEXT NOT NULL DEFAULT '',
+		nameservers TEXT NOT NULL DEFAULT '',
+		domain_status TEXT NOT NULL DEFAULT '',
+		registered_on TEXT,
+		note TEXT NOT NULL DEFAULT '',
+		archived INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX work_items_user ON work_items(user_id, expires_on);
+	CREATE INDEX work_items_check ON work_items(kind, checked_at) WHERE archived = 0;
+
+	CREATE TABLE work_renewals (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		item_id INTEGER NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+		renewed_on TEXT NOT NULL,
+		from_date TEXT,
+		to_date TEXT NOT NULL,
+		amount INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),
+		transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+		source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'lookup')),
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX work_renewals_item ON work_renewals(item_id, to_date DESC);
+	CREATE INDEX work_renewals_user ON work_renewals(user_id);
+
+	CREATE TABLE work_plans (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		client_id INTEGER NOT NULL REFERENCES work_clients(id) ON DELETE CASCADE,
+		project_id INTEGER REFERENCES work_projects(id) ON DELETE SET NULL,
+		title TEXT NOT NULL,
+		amount INTEGER NOT NULL CHECK (amount > 0),
+		every_months INTEGER NOT NULL DEFAULT 12 CHECK (every_months BETWEEN 1 AND 120),
+		next_on TEXT NOT NULL,
+		active INTEGER NOT NULL DEFAULT 1,
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX work_plans_user ON work_plans(user_id);
+
+	CREATE TABLE work_bills (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		client_id INTEGER NOT NULL REFERENCES work_clients(id) ON DELETE CASCADE,
+		project_id INTEGER REFERENCES work_projects(id) ON DELETE SET NULL,
+		source TEXT NOT NULL CHECK (source IN ('plan', 'item', 'manual')),
+		source_id INTEGER,
+		period TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL,
+		amount INTEGER NOT NULL CHECK (amount > 0),
+		tax INTEGER NOT NULL DEFAULT 0 CHECK (tax >= 0),
+		due_on TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid', 'waived')),
+		requested_on TEXT,
+		paid_on TEXT,
+		transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		CHECK ((source = 'manual') = (source_id IS NULL))
+	);
+	CREATE UNIQUE INDEX work_bills_cycle ON work_bills(user_id, source, source_id, period) WHERE source != 'manual';
+	CREATE INDEX work_bills_user ON work_bills(user_id, status, due_on);
+	CREATE INDEX work_bills_client ON work_bills(client_id);`,
 }
 
 func migrate(db *sql.DB) error {

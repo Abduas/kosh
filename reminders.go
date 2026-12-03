@@ -266,8 +266,32 @@ func formatKm(n int64) string {
 	return strings.Join(parts, ",") + "," + tail + " km"
 }
 
-// dueReminders lists what uid should hear about today, most urgent first.
+// rankedReminder is a reminder with how many days away it is, for ordering.
+type rankedReminder struct {
+	reminder
+	days int
+}
+
+// dueReminders lists what uid should hear about their vehicles today, most
+// urgent first.
 func (a *api) dueReminders(ctx context.Context, uid int64, today time.Time) ([]reminder, error) {
+	out, err := a.vehicleReminderList(ctx, uid, today)
+	if err != nil {
+		return nil, err
+	}
+	return sortReminders(out), nil
+}
+
+func sortReminders(out []rankedReminder) []reminder {
+	slices.SortStableFunc(out, func(x, y rankedReminder) int { return x.days - y.days })
+	res := make([]reminder, len(out))
+	for i, x := range out {
+		res[i] = x.reminder
+	}
+	return res
+}
+
+func (a *api) vehicleReminderList(ctx context.Context, uid int64, today time.Time) ([]rankedReminder, error) {
 	vehicles, err := a.loadVehicles(ctx, uid, 0)
 	if err != nil {
 		return nil, err
@@ -280,10 +304,7 @@ func (a *api) dueReminders(ctx context.Context, uid int64, today time.Time) ([]r
 	if err != nil {
 		return nil, err
 	}
-	type ranked struct {
-		reminder
-		days int
-	}
+	type ranked = rankedReminder
 	var out []ranked
 	todayStr := today.Format(dateLayout)
 	for _, d := range currentDocsGo(docs) {
@@ -393,15 +414,11 @@ func (a *api) dueReminders(ctx context.Context, uid int64, today time.Time) ([]r
 		}, 60})
 	}
 
-	slices.SortStableFunc(out, func(x, y ranked) int { return x.days - y.days })
-	res := make([]reminder, len(out))
-	for i, x := range out {
-		res[i] = x.reminder
-	}
-	return res, nil
+	return out, nil
 }
 
-// vehicleReminders is the daily job: suggested schedule 9:00 in India,
+// vehicleReminders is the daily job, for vehicles and work alike (the name
+// stays as it's scheduled in Sideyard): suggested schedule 9:00 in India,
 // "CRON_TZ=Asia/Kolkata 0 9 * * *".
 func vehicleReminders(ctx context.Context, db *sql.DB) (string, error) {
 	if _, ok := vapid(); !ok {
@@ -435,13 +452,26 @@ func vehicleReminders(ctx context.Context, db *sql.DB) (string, error) {
 			Modules []string `json:"modules"`
 		}
 		json.Unmarshal([]byte(p.prefs), &prefs)
-		if !slices.Contains(prefs.Modules, "vehicles") {
+		vehiclesOn, workOn := slices.Contains(prefs.Modules, "vehicles"), slices.Contains(prefs.Modules, "work")
+		if !vehiclesOn && !workOn {
 			continue
 		}
-		items, err := a.dueReminders(ctx, p.id, today)
-		if err != nil {
-			return "", err
+		var list []rankedReminder
+		if vehiclesOn {
+			got, err := a.vehicleReminderList(ctx, p.id, today)
+			if err != nil {
+				return "", err
+			}
+			list = append(list, got...)
 		}
+		if workOn {
+			got, err := a.workReminders(ctx, p.id, today)
+			if err != nil {
+				return "", err
+			}
+			list = append(list, got...)
+		}
+		items := sortReminders(list)
 		var fresh []reminder
 		for _, it := range items {
 			var seen int
@@ -455,13 +485,29 @@ func vehicleReminders(ctx context.Context, db *sql.DB) (string, error) {
 		if len(fresh) == 0 {
 			continue
 		}
-		n := notice{Title: fresh[0].title, Body: fresh[0].body, URL: fresh[0].url, Tag: "vehicles"}
+		// Work reminders open in /work; a mix opens the more urgent one's place.
+		tag, what, home := "vehicles", "your vehicles", "/due"
+		var anyWork, anyVehicle bool
+		for _, it := range fresh {
+			if strings.HasPrefix(it.url, "/work") {
+				anyWork = true
+			} else {
+				anyVehicle = true
+			}
+		}
+		switch {
+		case anyWork && anyVehicle:
+			tag, what, home = "kosh", "you", fresh[0].url
+		case anyWork:
+			tag, what, home = "work", "your work", "/work"
+		}
+		n := notice{Title: fresh[0].title, Body: fresh[0].body, URL: fresh[0].url, Tag: tag}
 		if len(fresh) > 1 {
 			titles := make([]string, 0, 3)
 			for _, it := range fresh[:min(3, len(fresh))] {
 				titles = append(titles, it.title)
 			}
-			n = notice{Title: fmt.Sprintf("%d things for your vehicles", len(fresh)), Body: strings.Join(titles, " · "), URL: "/due", Tag: "vehicles"}
+			n = notice{Title: fmt.Sprintf("%d things for %s", len(fresh), what), Body: strings.Join(titles, " · "), URL: home, Tag: tag}
 		}
 		got, err := sendPush(ctx, db, p.id, n)
 		if err != nil || got == 0 {
@@ -563,8 +609,8 @@ func (a *api) calendarFeed(w http.ResponseWriter, r *http.Request) {
 
 	var b strings.Builder
 	stamp := time.Now().UTC().Format("20060102T150405Z")
-	for _, l := range []string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Kosh//Vehicles//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
-		"X-WR-CALNAME:Kosh · Vehicles", "X-PUBLISHED-TTL:PT12H", "REFRESH-INTERVAL;VALUE=DURATION:PT12H"} {
+	for _, l := range []string{"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Kosh//Reminders//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+		"X-WR-CALNAME:Kosh", "X-PUBLISHED-TTL:PT12H", "REFRESH-INTERVAL;VALUE=DURATION:PT12H"} {
 		icsLine(&b, l)
 	}
 	event := func(uidKey, date, summary, desc string) {
@@ -621,6 +667,42 @@ func (a *api) calendarFeed(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		event(fmt.Sprintf("svc-%d", rl.ID), due, v.Name+": "+rl.Title+" due", desc)
+	}
+	// Work: what expires, and when each open bill is due.
+	items, err := a.loadWorkItems(ctx, uid, 0)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	for _, it := range items {
+		if it.Archived || it.ExpiresOn == nil {
+			continue
+		}
+		subject := it.Name
+		if it.Kind != "domain" {
+			subject = itemKinds[it.Kind] + " · " + it.Name
+		}
+		event(fmt.Sprintf("work-item-%d-%s", it.ID, *it.ExpiresOn), *it.ExpiresOn, subject+" expires", it.Provider)
+	}
+	bills, err := a.loadWorkBills(ctx, uid, 0)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	clients, err := a.loadWorkClients(ctx, uid, 0)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	clientNames := map[int64]string{}
+	for _, c := range clients {
+		clientNames[c.ID] = c.Name
+	}
+	for _, bl := range bills {
+		if bl.Status != "open" {
+			continue
+		}
+		event(fmt.Sprintf("work-bill-%d", bl.ID), bl.DueOn, fmt.Sprintf("Collect %s from %s", moneyText(bl.Amount+bl.Tax), clientNames[bl.ClientID]), bl.Title)
 	}
 	icsLine(&b, "END:VCALENDAR")
 	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")

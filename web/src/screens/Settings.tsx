@@ -9,6 +9,7 @@ import { ordinal } from '../lib/format'
 import { hasFinance, hasVehicles, lastSpace, rememberSpace } from '../lib/vehicles'
 import { PAY_APPS, adoptFavourite } from '../lib/payapps'
 import type { Module } from '../lib/api'
+import { hasWork } from '../lib/work'
 import { accents } from '../lib/look'
 import { invalidateMoney, queryClient, useData, useUpdateMe } from '../lib/queries'
 import { clearParam, navigate } from '../lib/router'
@@ -85,11 +86,14 @@ export function Settings() {
   const setPref = (p: Prefs) => update.mutate({ prefs: p })
   const finance = hasFinance(prefs)
   const vehicles = hasVehicles(prefs)
+  const work = hasWork(prefs)
   const setModule = (m: Module, on: boolean) => {
-    const next = (['finance', 'vehicles'] as Module[]).filter((x) => (x === m ? on : x === 'finance' ? finance : vehicles))
+    const now: Record<Module, boolean> = { finance, vehicles, work }
+    const next = (['finance', 'vehicles', 'work'] as Module[]).filter((x) => (x === m ? on : now[x]))
     if (!next.length) return toast('Keep at least one part of Kosh on')
     if (!on) rememberSpace(next[0])
-    update.mutate({ prefs: { modules: next } }, { onSuccess: () => toast.success(on ? `${m === 'vehicles' ? 'Vehicles' : 'Money'} is on. Switch from the title on the first screen.` : 'Hidden. Nothing was deleted.') })
+    const names: Record<Module, string> = { finance: 'Money', vehicles: 'Vehicles', work: 'Work' }
+    update.mutate({ prefs: { modules: next } }, { onSuccess: () => toast.success(on ? `${names[m]} is on. Switch from the title on the first screen.` : 'Hidden. Nothing was deleted.') })
   }
 
   // Opening the CSV URL directly would replace the installed app with the file
@@ -157,7 +161,16 @@ export function Settings() {
           </div>
           <Toggle checked={vehicles} onChange={(v) => setModule('vehicles', v)} label="Vehicles" />
         </div>
+        <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[15px] font-medium">💼 Client work</p>
+            <p className="text-[12px] text-ink-3">Clients, domains and hosting, AMCs and bills</p>
+          </div>
+          <Toggle checked={work} onChange={(v) => setModule('work', v)} label="Client work" />
+        </div>
       </div>
+
+      {work && <WorkSettings />}
 
       <SectionTitle title="AI agents" />
       <div className="overflow-hidden rounded-[22px] bg-surface shadow-card">
@@ -605,5 +618,65 @@ function EraseForm({ user, onExport }: { user: User; onExport: () => void }) {
         Erase everything
       </Button>
     </div>
+  )
+}
+
+/** Work: the name on payment requests, and GST once registered. */
+function WorkSettings() {
+  const d = useData()
+  const update = useUpdateMe()
+  const prefs = d.user.prefs
+  const [business, setBusiness] = useState(prefs.businessName ?? '')
+  const [gstin, setGstin] = useState(prefs.gstin ?? '')
+  const [rate, setRate] = useState(String(prefs.gstRate ?? 18))
+  const gstinOk = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)
+  return (
+    <>
+      <SectionTitle title="Work" />
+      <div className="overflow-hidden rounded-[22px] bg-surface shadow-card">
+        <div className="px-4 py-3">
+          <Field label="Business name" hint="Signs your payment requests. Your UPI ID (below) is added to them too.">
+            <TextInput value={business} onChange={(e) => setBusiness(e.target.value)} onBlur={() => business !== (prefs.businessName ?? '') && update.mutate({ prefs: { businessName: business.trim() } })} placeholder="Abdullah Web Studio" maxLength={80} />
+          </Field>
+        </div>
+        <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[15px] font-medium">Charge GST</p>
+            <p className="text-[12px] text-ink-3">{prefs.gstOn && !prefs.gstin ? 'Add your GSTIN: without it no GST is charged.' : 'Only once you’re GST-registered. New bills add it.'}</p>
+          </div>
+          <Toggle checked={!!prefs.gstOn} onChange={(v) => update.mutate({ prefs: { gstOn: v } })} label="Charge GST" />
+        </div>
+        {prefs.gstOn && (
+          <div className="grid grid-cols-[1fr_96px] gap-3 border-t border-line px-4 py-3">
+            <Field label="GSTIN" hint={gstin && !gstinOk ? <span className="text-warn">15 characters, like 32ABCDE1234F1Z5</span> : undefined}>
+              <TextInput
+                value={gstin}
+                onChange={(e) => setGstin(e.target.value.toUpperCase().replace(/\s/g, '').slice(0, 15))}
+                onBlur={() => gstin !== (prefs.gstin ?? '') && (gstin === '' || gstinOk) && update.mutate({ prefs: { gstin } })}
+                placeholder="32ABCDE1234F1Z5"
+                autoCapitalize="characters"
+                spellCheck={false}
+                className="font-semibold uppercase tracking-wide"
+              />
+            </Field>
+            <Field label="Rate">
+              <div className="relative">
+                <TextInput
+                  inputMode="decimal"
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value.replace(/[^0-9.]/g, '').slice(0, 5))}
+                  onBlur={() => {
+                    const n = Number(rate)
+                    if (Number.isFinite(n) && n >= 0 && n <= 40 && n !== prefs.gstRate) update.mutate({ prefs: { gstRate: Math.round(n * 100) / 100 } })
+                  }}
+                  className="pr-8 font-semibold tnum"
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-semibold text-ink-3">%</span>
+              </div>
+            </Field>
+          </div>
+        )}
+      </div>
+    </>
   )
 }

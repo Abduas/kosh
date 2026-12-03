@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -221,8 +222,17 @@ var allowedPrefs = map[string]func(any) bool{
 	"accent":      func(v any) bool { s, ok := v.(string); return ok && len(s) <= 20 },
 	"upiId":       func(v any) bool { s, ok := v.(string); return ok && len(s) <= 80 },
 	"hideAmounts": func(v any) bool { _, ok := v.(bool); return ok },
-	"onboarded":   func(v any) bool { _, ok := v.(bool); return ok },
-	"weekStart":   func(v any) bool { f, ok := v.(float64); return ok && (f == 0 || f == 1) },
+	// Work: the name on payment requests, and GST. GST is only charged with
+	// a GSTIN (gstRate in work.go), at a rate in percent like 18.
+	"businessName": func(v any) bool { s, ok := v.(string); return ok && utf8.RuneCountInString(s) <= 80 },
+	"gstOn":        func(v any) bool { _, ok := v.(bool); return ok },
+	"gstin":        func(v any) bool { s, ok := v.(string); return ok && (s == "" || gstinRe.MatchString(s)) },
+	"gstRate": func(v any) bool {
+		f, ok := v.(float64)
+		return ok && f >= 0 && f <= 40 && math.Abs(f*100-math.Round(f*100)) < 1e-9
+	},
+	"onboarded": func(v any) bool { _, ok := v.(bool); return ok },
+	"weekStart": func(v any) bool { f, ok := v.(float64); return ok && (f == 0 || f == 1) },
 	// The day of the month a budget month begins, like payday. 1 is the
 	// calendar month; 28 at most so every month has that day.
 	"monthStart": func(v any) bool { f, ok := v.(float64); return ok && f >= 1 && f <= 28 && f == float64(int64(f)) },
@@ -243,17 +253,17 @@ var allowedPrefs = map[string]func(any) bool{
 		}
 		return true
 	},
-	// The parts of Kosh you use: "finance", "vehicles" or both. Missing
-	// means finance only, as before vehicles existed.
+	// The parts of Kosh you use: "finance", "vehicles", "work", any of them.
+	// Missing means finance only, as before vehicles existed.
 	"modules": func(v any) bool {
 		list, ok := v.([]any)
-		if !ok || len(list) == 0 || len(list) > 2 {
+		if !ok || len(list) == 0 || len(list) > 3 {
 			return false
 		}
 		seen := map[string]bool{}
 		for _, x := range list {
 			s, ok := x.(string)
-			if !ok || (s != "finance" && s != "vehicles") || seen[s] {
+			if !ok || (s != "finance" && s != "vehicles" && s != "work") || seen[s] {
 				return false
 			}
 			seen[s] = true

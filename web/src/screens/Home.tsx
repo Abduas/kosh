@@ -10,6 +10,7 @@ import { clearParam, navigate, useBackToClose, useLocation } from '../lib/router
 import { openScanner, privacy, togglePrivacy } from '../lib/store'
 import { Log } from './Activity'
 import { DueSoonRow, SpaceSwitch } from './Garage'
+import { WorkDueRow } from './Work'
 
 type Period = 'week' | 'month'
 
@@ -135,6 +136,7 @@ export function Home() {
           </section>
 
           <DueSoonRow />
+          <WorkDueRow />
 
           {toGive > 0 && (
             <button onClick={() => navigate('/interest')} className="press mb-3 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3 text-left">
