@@ -57,6 +57,7 @@ type person struct {
 	Shared       bool        `json:"shared"`
 	Linked       *linkedUser `json:"linked"`
 	TheirBalance *int64      `json:"theirBalance"`
+	TheirTxCount int64       `json:"theirTxCount"` // their entries with you
 }
 
 type linkedUser struct {
@@ -135,7 +136,8 @@ func (a *api) loadPeople(ctx context.Context, uid int64, onlyID int64) ([]person
 		(SELECT COUNT(*) FROM transactions t WHERE t.person_id = p.id),
 		EXISTS (SELECT 1 FROM person_shares s WHERE s.person_id = p.id),
 		lu.name, lu.username,
-		CASE WHEN lp.id IS NOT NULL THEN -COALESCE((SELECT SUM(`+personEffect+`) FROM transactions t WHERE t.person_id = lp.id), 0) END
+		CASE WHEN lp.id IS NOT NULL THEN -COALESCE((SELECT SUM(`+personEffect+`) FROM transactions t WHERE t.person_id = lp.id), 0) END,
+		CASE WHEN lp.id IS NOT NULL THEN (SELECT COUNT(*) FROM transactions t WHERE t.person_id = lp.id) ELSE 0 END
 		FROM people p
 		LEFT JOIN people lp ON lp.id = p.linked_person_id
 		LEFT JOIN users lu ON lu.id = lp.user_id
@@ -150,7 +152,7 @@ func (a *api) loadPeople(ctx context.Context, uid int64, onlyID int64) ([]person
 		var x person
 		var linkedName, linkedUsername *string
 		if err := rows.Scan(&x.ID, &x.Name, &x.Phone, &x.Note, &x.Color, &x.Archived, &x.Balance, &x.LastActivity, &x.TxCount,
-			&x.Shared, &linkedName, &linkedUsername, &x.TheirBalance); err != nil {
+			&x.Shared, &linkedName, &linkedUsername, &x.TheirBalance, &x.TheirTxCount); err != nil {
 			return nil, err
 		}
 		if linkedName != nil && linkedUsername != nil {

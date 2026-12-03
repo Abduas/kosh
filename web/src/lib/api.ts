@@ -105,6 +105,8 @@ export type Person = {
   linked: { name: string; username: string } | null
   /** What their Kosh says, from your side like balance; null when not linked. */
   theirBalance: number | null
+  /** How many entries with you their Kosh has. */
+  theirTxCount: number
 }
 
 // ---- Friends: share links and linked People ----

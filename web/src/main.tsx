@@ -46,3 +46,28 @@ createRoot(document.getElementById('root')!).render(
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}))
 }
+
+// An installed app on iPhone resumes instead of restarting, so it can run an
+// old version for days. Coming back after a while, it checks whether a new
+// one is out (the page names a different main script) and reloads into it,
+// unless a sheet is open: then someone is in the middle of something.
+if (import.meta.env.PROD) {
+  const current = (doc: Document) => doc.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]')?.getAttribute('src') ?? ''
+  const running = current(document)
+  let hiddenAt = 0
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now()
+      return
+    }
+    if (!running || !hiddenAt || Date.now() - hiddenAt < 30_000 || !navigator.onLine) return
+    try {
+      const html = await fetch('/', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : ''))
+      const latest = current(new DOMParser().parseFromString(html, 'text/html'))
+      if (latest && latest !== running && !document.querySelector('[role="dialog"]')) {
+        saveNow()
+        location.reload()
+      }
+    } catch {}
+  })
+}

@@ -233,6 +233,10 @@ function ShareBody({ person }: { person: Person }) {
 export function TheirSide({ person }: { person: Person }) {
   if (!person.linked || person.theirBalance === null) return null
   const first = firstName(person.name)
+  // Just linked: their Kosh has nothing with you yet, so its "settled" means nothing.
+  if (person.theirTxCount === 0 && person.txCount > 0) {
+    return <p className="mt-2 text-[13px] font-medium text-ink-3">Waiting for {first} to add these in their Kosh</p>
+  }
   if (person.theirBalance === person.balance) {
     return (
       <p className="mt-2 flex items-center justify-center gap-1 text-[13px] font-medium text-ink-3">

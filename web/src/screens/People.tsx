@@ -280,7 +280,7 @@ export function PersonDetail({ id }: { id: number }) {
         )}
         {owesYou && (
           <Button variant="ghost" className="col-span-2 text-ink-3" icon={<UserX className="size-[18px]" />} onClick={() => setWritingOff(true)}>
-            {p.name.split(' ')[0]} won't pay it back
+            Write it off: {p.name.split(' ')[0]} won't pay
           </Button>
         )}
       </div>
