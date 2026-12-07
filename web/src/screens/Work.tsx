@@ -703,7 +703,7 @@ export function ItemDetail({ id }: { id: number }) {
           detail('Bought from', it.provider || 'Not noted'),
           login
             ? detail('Account', [`${login.provider} · ${login.username || 'login not noted'}`, login.owner === 'client' ? 'the client’s' : 'yours', login.savedIn && `password in ${login.savedIn}`, login.twoFactor ? '2-step on' : '2-step off'].filter(Boolean).join(' · '), () => openWorkSheet({ kind: 'login', editing: login }))
-            : detail('Account', <button onClick={() => openWorkSheet({ kind: 'login', clientId: it.clientId ?? undefined })} className="font-semibold text-accent">Note which account it's under</button>),
+            : detail('Account', <button onClick={() => openWorkSheet({ kind: 'login', clientId: it.clientId ?? undefined, forItem: it.id })} className="font-semibold text-accent">Note which account it's under</button>),
           detail('Costs you', it.cost ? `${money(it.cost)} ${everyLabel(it.everyMonths).toLowerCase()}` : 'Not noted'),
           detail('Who pays', billingKinds[it.billing].label + (it.billing === 'bill' ? `: ${money(it.charge)}, billed ${it.collectDays} days before` : '')),
           it.kind === 'domain' && it.registrar && detail('Registrar', it.registrar),

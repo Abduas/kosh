@@ -1,5 +1,5 @@
-import { Archive, ArchiveRestore, KeyRound, LoaderCircle, Search, ShieldCheck, Trash2 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Archive, ArchiveRestore, ChevronLeft, KeyRound, LoaderCircle, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { api, errorMessage, type Billing, type DomainInfo, type ItemKind, type ProjectStatus, type WorkBill, type WorkClient, type WorkItem, type WorkLogin, type WorkPlan, type WorkProject } from '../lib/api'
 import { money, ymd } from '../lib/format'
@@ -302,6 +302,9 @@ function ItemForm({ item, preset }: { item?: WorkItem; preset?: { kind?: ItemKin
   const [found, setFound] = useState<DomainInfo | null>(null)
   const [looking, setLooking] = useState(false)
   const [lookErr, setLookErr] = useState('')
+  // Adding an account happens inside this sheet, so nothing typed above is lost.
+  const [addingLogin, setAddingLogin] = useState(false)
+  const loginField = useRef<HTMLDivElement>(null)
 
   const projects = (w?.projects ?? []).filter((p) => !client || p.clientId === client || p.id === project)
   const logins = w?.logins ?? []
@@ -325,6 +328,16 @@ function ItemForm({ item, preset }: { item?: WorkItem; preset?: { kind?: ItemKin
     }
   }
 
+  const startAddingLogin = () => {
+    loginField.current?.closest('[data-sheet-body]')?.scrollTo({ top: 0 })
+    setAddingLogin(true)
+  }
+  const stopAddingLogin = (added?: WorkLogin) => {
+    if (added) setLogin(added.id)
+    setAddingLogin(false)
+    requestAnimationFrame(() => loginField.current?.scrollIntoView({ block: 'center' }))
+  }
+
   const submit = () => {
     const body: Record<string, unknown> = {
       kind, name, clientId: client || null, projectId: project || null, provider, loginId: login || null, expiresOn, autoRenew,
@@ -336,7 +349,16 @@ function ItemForm({ item, preset }: { item?: WorkItem; preset?: { kind?: ItemKin
   }
 
   return (
-    <div className="space-y-5">
+    <>
+    {addingLogin && (
+      <div className="space-y-4">
+        <button type="button" onClick={() => stopAddingLogin()} className="press -mt-1 inline-flex items-center gap-1 text-[14px] font-semibold text-accent">
+          <ChevronLeft className="size-4" /> Back to {name.trim() || itemKinds[kind].short.toLowerCase()}
+        </button>
+        <LoginForm clientId={client || undefined} onSaved={stopAddingLogin} />
+      </div>
+    )}
+    <div hidden={addingLogin} className="space-y-5">
       {!item && (
         <div className="grid grid-cols-4 gap-2">
           {(Object.keys(itemKinds) as ItemKind[]).map((k) => (
@@ -416,16 +438,18 @@ function ItemForm({ item, preset }: { item?: WorkItem; preset?: { kind?: ItemKin
       <Field label="Bought from">
         <TextInput value={provider} onChange={(e) => setProvider(e.target.value)} placeholder={kind === 'domain' ? 'GoDaddy, Hostinger, Namecheap…' : 'Hostinger, AWS, Google…'} maxLength={80} />
       </Field>
-      <Field
-        label="Under which account"
-        hint={
-          <button type="button" onClick={() => openWorkSheet({ kind: 'login', clientId: client || undefined })} className="font-semibold text-accent">
-            + Add an account
-          </button>
-        }
-      >
-        <Select value={login} onChange={setLogin} options={[{ value: 0, label: 'Not noted' }, ...logins.map((l) => ({ value: l.id, label: `${l.provider} · ${l.username || 'no login noted'}${l.owner === 'client' ? ' (client’s)' : ''}` }))]} />
-      </Field>
+      <div ref={loginField}>
+        <Field
+          label="Under which account"
+          hint={
+            <button type="button" onClick={startAddingLogin} className="font-semibold text-accent">
+              + Add an account
+            </button>
+          }
+        >
+          <Select value={login} onChange={setLogin} options={[{ value: 0, label: 'Not noted' }, ...logins.map((l) => ({ value: l.id, label: `${l.provider} · ${l.username || 'no login noted'}${l.owner === 'client' ? ' (client’s)' : ''}` }))]} />
+        </Field>
+      </div>
 
       <Field label="Costs you each renewal">
         <MoneyInput value={cost} onChange={setCost} />
@@ -465,6 +489,7 @@ function ItemForm({ item, preset }: { item?: WorkItem; preset?: { kind?: ItemKin
         </Button>
       </div>
     </div>
+    </>
   )
 }
 
@@ -511,8 +536,14 @@ function RenewForm({ item }: { item: WorkItem }) {
 
 // ---- Which account ----
 
-function LoginForm({ login, clientId, forItem }: { login?: WorkLogin; clientId?: number; forItem?: number }) {
+/**
+ * forItem: a renewal the new account is for; it's linked once saved.
+ * onSaved: used when the form sits inside another one, which takes the
+ * new account back instead of the sheet closing.
+ */
+function LoginForm({ login, clientId, forItem, onSaved }: { login?: WorkLogin; clientId?: number; forItem?: number; onSaved?: (l: WorkLogin) => void }) {
   const save = useSaveWork<WorkLogin>('logins')
+  const link = useSaveWork<WorkItem>('items')
   const del = useDeleteWork('logins')
   const clientOptions = useClientOptions('None')
   const [provider, setProvider] = useState(login?.provider ?? '')
@@ -525,7 +556,19 @@ function LoginForm({ login, clientId, forItem }: { login?: WorkLogin; clientId?:
   const submit = () =>
     save.mutate(
       { id: login?.id, body: { provider, username, owner, clientId: client || null, savedIn, twoFactor, note } },
-      { onSuccess: () => (forItem ? closeWorkSheet() : done(login ? 'Saved' : 'Account added')) },
+      {
+        onSuccess: (l) => {
+          if (onSaved) {
+            haptic(15)
+            toast.success('Account added')
+            onSaved(l)
+          } else if (forItem && !login) {
+            link.mutate({ id: forItem, body: { loginId: l.id } }, { onSuccess: () => done('Account added') })
+          } else {
+            done(login ? 'Saved' : 'Account added')
+          }
+        },
+      },
     )
   return (
     <div className="space-y-5">
@@ -560,7 +603,7 @@ function LoginForm({ login, clientId, forItem }: { login?: WorkLogin; clientId?:
       </Field>
       <div className="flex gap-2 pt-1">
         {login && <ConfirmDelete label="Delete account" busy={del.isPending} onConfirm={() => del.mutate(login.id, { onSuccess: () => done('Deleted') })} />}
-        <Button size="lg" className="flex-1" loading={save.isPending} onClick={submit}>
+        <Button size="lg" className="flex-1" loading={save.isPending || link.isPending} onClick={submit}>
           {login ? 'Save' : 'Add account'}
         </Button>
       </div>
