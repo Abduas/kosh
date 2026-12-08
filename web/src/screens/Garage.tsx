@@ -7,7 +7,7 @@ import { Sheet } from '../components/Sheet'
 import { VehicleGlyph } from '../components/VehicleForms'
 import { RemindersPrompt } from '../components/Reminders'
 import { Button, Card, Chip, EmptyState, Glyph, IconButton, ListRow, ScreenHeader, SectionTitle, Skeleton, cn } from '../components/ui'
-import type { Garage as GarageData, ServiceRule, Vehicle, VehicleDoc, VehicleLog } from '../lib/api'
+import type { Garage as GarageData, LogKind, ServiceRule, Vehicle, VehicleDoc, VehicleLog } from '../lib/api'
 import { dayLabel, money, monthPeriod, ymd } from '../lib/format'
 import { haptic } from '../lib/look'
 import { useData, useGarage, useInsights, useSaveGarage, useWork } from '../lib/queries'
@@ -25,6 +25,7 @@ import {
   keyDocs,
   km,
   kmPerDay,
+  litres,
   logKinds,
   logTitle,
   mileage,
@@ -360,7 +361,7 @@ export function VehicleDetail({ id }: { id: number }) {
           <EmptyState icon={<History className="size-7" />} title="Nothing yet" body="Fuel fills, services and other costs show up here. Fuel added in Money for this vehicle does too." />
         </Card>
       ) : (
-        <LogList logs={logs} vehicles={g.vehicles} />
+        <FilteredLogs logs={logs} vehicles={g.vehicles} />
       )}
     </div>
   )
@@ -534,6 +535,109 @@ function LogList({ logs, vehicles, showVehicle }: { logs: VehicleLog[]; vehicles
   )
 }
 
+const countWords: Record<Exclude<LogKind, 'odometer'>, [string, string]> = {
+  fuel: ['fill', 'fills'],
+  service: ['service', 'services'],
+  expense: ['cost', 'costs'],
+}
+
+/** What a service or other cost is filed under within its kind: its title, like Tyres or Toll. */
+const subTitle = (l: VehicleLog) => l.title.trim() || logKinds[l.kind].label
+
+const sum = (logs: VehicleLog[]) => logs.reduce((s, l) => s + l.amount, 0)
+
+/** The history with a chip per kind (Fuel, Service…) that shows what that kind has cost. */
+function FilteredLogs({ logs, vehicles, showVehicle }: { logs: VehicleLog[]; vehicles: Vehicle[]; showVehicle?: boolean }) {
+  const [pickedKind, setKind] = useState<LogKind | null>(null)
+  const [pickedTitle, setTitle] = useState<string | null>(null)
+  // Odometer readings cost nothing, so they only show under All.
+  const kinds = (['fuel', 'service', 'expense'] as const).filter((k) => logs.some((l) => l.kind === k))
+  // The picks can outlive the logs they came from, as when the vehicle changes.
+  const kind = kinds.find((k) => k === pickedKind) ?? null
+  const ofKind = kind ? logs.filter((l) => l.kind === kind) : logs
+
+  // Services and other costs split by what they were: Tyres, Toll, Parking…
+  const byTitle = new Map<string, { total: number; n: number }>()
+  if (kind === 'service' || kind === 'expense') {
+    for (const l of ofKind) {
+      const e = byTitle.get(subTitle(l)) ?? { total: 0, n: 0 }
+      e.total += l.amount
+      e.n++
+      byTitle.set(subTitle(l), e)
+    }
+  }
+  const breakdown = [...byTitle].map(([title, e]) => ({ title, ...e })).sort((a, b) => b.total - a.total)
+  const title = pickedTitle && breakdown.length > 1 && breakdown.some((b) => b.title === pickedTitle) ? pickedTitle : null
+  const shown = title ? ofKind.filter((l) => subTitle(l) === title) : ofKind
+
+  const pickKind = (k: LogKind | null) => {
+    haptic(6)
+    setKind(k)
+    setTitle(null)
+  }
+  const year = `${new Date().getFullYear()}-01-01`
+  const total = sum(shown)
+  const yearTotal = sum(shown.filter((l) => l.occurredOn >= year))
+  const fills = kind === 'fuel' ? shown.filter((l) => l.litres && l.amount > 0) : []
+  const ml = fills.reduce((s, l) => s + l.litres!, 0)
+  const [one, many] = countWords[kind ?? 'expense']
+
+  return (
+    <div>
+      {kinds.length > 1 && (
+        <div className="no-scrollbar -mx-4 mb-3 flex gap-1.5 overflow-x-auto px-4">
+          <Chip active={kind == null} onClick={() => pickKind(null)}>
+            All
+          </Chip>
+          {kinds.map((k) => {
+            const t = sum(logs.filter((l) => l.kind === k))
+            return (
+              <Chip key={k} active={kind === k} color={logKinds[k].color} onClick={() => pickKind(kind === k ? null : k)}>
+                {logKinds[k].icon} {logKinds[k].label}
+                {t > 0 && <span className="tnum opacity-70">{money(t, { compact: true })}</span>}
+              </Chip>
+            )
+          })}
+        </div>
+      )}
+
+      {kind && (
+        <Card className="mb-4 p-4">
+          <p className="text-[13px] font-medium text-ink-3">{title ?? logKinds[kind].label} · all time</p>
+          <p className="mt-0.5 text-[28px] font-bold tracking-tight tnum">{money(total)}</p>
+          <p className="text-[13px] text-ink-3">
+            {[
+              `${money(yearTotal)} this year`,
+              `${shown.length} ${shown.length === 1 ? one : many}`,
+              ml > 0 && `${litres(ml)}`,
+              ml > 0 && `avg ${money(Math.round((sum(fills) * 1000) / ml))}/L`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          {breakdown.length > 1 && (
+            <div className="mt-3 space-y-1">
+              {breakdown.map((b) => (
+                <button
+                  key={b.title}
+                  onClick={() => { haptic(6); setTitle(title === b.title ? null : b.title) }}
+                  className={cn('press flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[14px]', title === b.title ? 'bg-ink text-bg' : 'bg-surface-2')}
+                >
+                  <span className="min-w-0 flex-1 truncate font-medium">{b.title}</span>
+                  {b.n > 1 && <span className={cn('text-[12px]', title === b.title ? 'opacity-70' : 'text-ink-3')}>{b.n}×</span>}
+                  <span className="font-semibold tnum">{money(b.total)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      <LogList logs={shown} vehicles={vehicles} showVehicle={showVehicle} />
+    </div>
+  )
+}
+
 export function Logs() {
   const g = useGarageData().data
   const [vehicle, setVehicle] = useState<number | null>(null)
@@ -566,7 +670,7 @@ export function Logs() {
           />
         </Card>
       ) : (
-        <LogList logs={logs} vehicles={vehicles} showVehicle={vehicles.length > 1 && vehicle == null} />
+        <FilteredLogs logs={logs} vehicles={vehicles} showVehicle={vehicles.length > 1 && vehicle == null} />
       )}
     </div>
   )
