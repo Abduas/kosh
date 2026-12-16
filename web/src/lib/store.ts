@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { DocType, ItemKind, LogKind, ServiceRule, Transaction, TxKind, Vehicle, VehicleDoc, VehicleLog, WorkBill, WorkClient, WorkItem, WorkLogin, WorkPlan, WorkProject } from './api'
+import type { InvestGoal, InvestMetal, Metal } from './invest'
 import type { UpiTarget } from './upi'
 
 /** A minimal global store for UI state shared across screens. */
@@ -145,4 +146,25 @@ export function openWorkSheet(sheet: WorkSheet) {
 
 export function closeWorkSheet() {
   workSheet.set((s) => ({ ...s, sheet: null }))
+}
+
+// ---- Invest sheets ----
+
+export type InvestSheet =
+  | { kind: 'menu' }
+  | { kind: 'metal'; editing?: InvestMetal; metal?: Metal }
+  | { kind: 'goal'; editing?: InvestGoal }
+  | { kind: 'rate'; metal: Metal }
+  | { kind: 'plan' }
+  | { kind: 'zakat-settings' }
+  | { kind: 'pay-zakat'; amount: number }
+
+export const investSheet = createStore<{ sheet: InvestSheet | null; key: number }>({ sheet: null, key: 0 })
+
+export function openInvestSheet(sheet: InvestSheet) {
+  investSheet.set((s) => ({ sheet, key: s.key + 1 }))
+}
+
+export function closeInvestSheet() {
+  investSheet.set((s) => ({ ...s, sheet: null }))
 }

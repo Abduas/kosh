@@ -46,7 +46,7 @@ export type AgentSection = 'money' | 'money_summary' | 'vehicles' | 'work' | 'in
 
 export type AgentKey = { connection: AgentConn; key: string; link: string; message: string; owner: string }
 
-export type Module = 'finance' | 'vehicles' | 'work'
+export type Module = 'finance' | 'vehicles' | 'work' | 'invest'
 
 
 export type User = {

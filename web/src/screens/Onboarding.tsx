@@ -54,7 +54,7 @@ export function Onboarding() {
     setModules((list) => {
       const on = list.includes(m)
       if (on && list.length === 1) return list
-      return on ? list.filter((x) => x !== m) : (['finance', 'vehicles', 'work'] as Module[]).filter((x) => x === m || list.includes(x))
+      return on ? list.filter((x) => x !== m) : (['finance', 'vehicles', 'work', 'invest'] as Module[]).filter((x) => x === m || list.includes(x))
     })
 
   const done = async () => {
@@ -151,6 +151,7 @@ export function Onboarding() {
                 <ModuleTile on={modules.includes('finance')} onClick={() => toggleModule('finance')} icon="💰" color="#7C5CFF" title="Money" body="Accounts, spending, budgets, money lent and borrowed" />
                 <ModuleTile on={modules.includes('vehicles')} onClick={() => toggleModule('vehicles')} icon="🚗" color="#0EA5E9" title="Vehicles" body="Insurance, PUC and tax reminders, fuel, mileage and service" />
                 <ModuleTile on={modules.includes('work')} onClick={() => toggleModule('work')} icon="💼" color="#F97316" title="Client work" body="Clients, domains and hosting with expiry reminders, AMCs and payments due" />
+                <ModuleTile on={modules.includes('invest')} onClick={() => toggleModule('invest')} icon="🌱" color="#059669" title="Invest" body="What you can put away each month, goals, gold and silver, and zakat" />
               </div>
               <div className="mt-auto flex pt-8">{primary('Continue')}</div>
             </>

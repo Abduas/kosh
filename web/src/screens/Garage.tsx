@@ -11,6 +11,7 @@ import type { Garage as GarageData, LogKind, ServiceRule, Vehicle, VehicleDoc, V
 import { dayLabel, money, monthPeriod, ymd } from '../lib/format'
 import { haptic } from '../lib/look'
 import { useData, useGarage, useInsights, useSaveGarage, useWork } from '../lib/queries'
+import { useInvest } from '../lib/invest'
 import { linkHandler, navigate } from '../lib/router'
 import { openGarageSheet, showPaper } from '../lib/store'
 import {
@@ -65,7 +66,7 @@ export function SpaceSwitch({ space }: { space: Space }) {
   )
 }
 
-const spaceLabels: Record<Space, string> = { finance: 'Money', vehicles: 'Vehicles', work: 'Work' }
+const spaceLabels: Record<Space, string> = { finance: 'Money', vehicles: 'Vehicles', work: 'Work', invest: 'Invest' }
 
 function SpaceChoices({ current, onDone }: { current: Space; onDone: () => void }) {
   const d = useData()
@@ -74,6 +75,7 @@ function SpaceChoices({ current, onDone }: { current: Space; onDone: () => void 
   const spent = useInsights(month.from, month.to).data?.totals.expense
   const g = useGarage(mods.includes('vehicles')).data
   const w = useWork(mods.includes('work')).data
+  const inv = useInvest(mods.includes('invest')).data
   const due = needsAttention(g).length
   const go = (s: Space) => {
     haptic(10)
@@ -97,6 +99,7 @@ function SpaceChoices({ current, onDone }: { current: Space; onDone: () => void 
       {mods.includes('finance') && row('finance', '💰', '#7C5CFF', 'Money', spent != null ? `${money(spent)} spent this month` : 'Accounts, spending, people')}
       {mods.includes('vehicles') && row('vehicles', '🚗', '#0EA5E9', 'Vehicles', due ? `${due} ${due === 1 ? 'paper needs' : 'papers need'} attention` : vehicles ? `${vehicles} in your garage` : 'Papers, fuel, service')}
       {mods.includes('work') && row('work', '💼', '#F97316', 'Work', collect.total ? `${money(collect.total)} to collect` : 'Clients, domains, AMCs')}
+      {mods.includes('invest') && row('invest', '🌱', '#059669', 'Invest', inv ? `${money(inv.canInvest)} a month to invest` : 'Plan, gold, zakat')}
     </div>
   )
 }

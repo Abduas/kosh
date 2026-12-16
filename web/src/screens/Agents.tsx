@@ -235,6 +235,7 @@ function availableSections(prefs: Prefs | undefined): AgentSection[] {
   if (mods.includes('finance')) out.push('money')
   if (mods.includes('vehicles')) out.push('vehicles')
   if (mods.includes('work')) out.push('work')
+  if (mods.includes('invest')) out.push('invest')
   return out
 }
 

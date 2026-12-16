@@ -6,7 +6,7 @@ import { Sheet } from '../components/Sheet'
 import { Avatar, Button, Field, ListRow, ScreenHeader, SectionTitle, Segmented, TextInput, Toggle, cn } from '../components/ui'
 import { api, type AuthStatus, type Bootstrap, type MergeOffer, type Prefs, type User } from '../lib/api'
 import { ordinal } from '../lib/format'
-import { hasFinance, hasVehicles, lastSpace, rememberSpace } from '../lib/vehicles'
+import { hasFinance, hasVehicles, lastSpace, modulesOf, rememberSpace } from '../lib/vehicles'
 import { PAY_APPS, adoptFavourite } from '../lib/payapps'
 import type { Module } from '../lib/api'
 import { hasWork } from '../lib/work'
@@ -87,12 +87,13 @@ export function Settings() {
   const finance = hasFinance(prefs)
   const vehicles = hasVehicles(prefs)
   const work = hasWork(prefs)
+  const invest = modulesOf(prefs).includes('invest')
   const setModule = (m: Module, on: boolean) => {
-    const now: Record<Module, boolean> = { finance, vehicles, work }
-    const next = (['finance', 'vehicles', 'work'] as Module[]).filter((x) => (x === m ? on : now[x]))
+    const now: Record<Module, boolean> = { finance, vehicles, work, invest }
+    const next = (['finance', 'vehicles', 'work', 'invest'] as Module[]).filter((x) => (x === m ? on : now[x]))
     if (!next.length) return toast('Keep at least one part of Kosh on')
     if (!on) rememberSpace(next[0])
-    const names: Record<Module, string> = { finance: 'Money', vehicles: 'Vehicles', work: 'Work' }
+    const names: Record<Module, string> = { finance: 'Money', vehicles: 'Vehicles', work: 'Work', invest: 'Invest' }
     update.mutate({ prefs: { modules: next } }, { onSuccess: () => toast.success(on ? `${names[m]} is on. Switch from the title on the first screen.` : 'Hidden. Nothing was deleted.') })
   }
 
@@ -167,6 +168,13 @@ export function Settings() {
             <p className="text-[12px] text-ink-3">Clients, domains and hosting, AMCs and bills</p>
           </div>
           <Toggle checked={work} onChange={(v) => setModule('work', v)} label="Client work" />
+        </div>
+        <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[15px] font-medium">🌱 Invest</p>
+            <p className="text-[12px] text-ink-3">What to put away each month, goals, gold and zakat</p>
+          </div>
+          <Toggle checked={invest} onChange={(v) => setModule('invest', v)} label="Invest" />
         </div>
       </div>
 

@@ -165,7 +165,7 @@ export function useInterest() {
 
 /** Money changed: refresh balances, lists and charts. */
 export function invalidateMoney() {
-  for (const key of ['bootstrap', 'tx', 'insights', 'balance', 'budgets', 'captures', 'garage', 'interest', 'friends']) {
+  for (const key of ['bootstrap', 'tx', 'insights', 'balance', 'budgets', 'captures', 'garage', 'interest', 'friends', 'invest']) {
     queryClient.invalidateQueries({ queryKey: [key] })
   }
 }
