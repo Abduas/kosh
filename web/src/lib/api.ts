@@ -36,9 +36,13 @@ export type AgentConn = {
   name: string
   kind: 'key' | 'oauth'
   scope: 'read' | 'write'
+  /** Parts of Kosh it may see; null is everything. */
+  sections: AgentSection[] | null
   lastUsedAt: string | null
   createdAt: string
 }
+
+export type AgentSection = 'money' | 'money_summary' | 'vehicles' | 'work' | 'invest'
 
 export type AgentKey = { connection: AgentConn; key: string; link: string; message: string; owner: string }
 

@@ -25,6 +25,7 @@ func init() {
 	agentTools = append(agentTools,
 		agentTool{
 			name:        "add_vehicle",
+			section:     secVehicles,
 			description: "Add a vehicle to the garage, so fuel, services and papers (insurance, PUC, RC) can be recorded for it.",
 			write:       true,
 			params: []toolParam{
@@ -42,6 +43,7 @@ func init() {
 		},
 		agentTool{
 			name:        "update_vehicle",
+			section:     secVehicles,
 			description: "Change a vehicle's details, or archive it (sold) with archived true. Only the fields given change.",
 			write:       true,
 			params: []toolParam{
@@ -60,6 +62,8 @@ func init() {
 		},
 		agentTool{
 			name:        "update_transaction",
+			section:     secMoney,
+			alsoNeeds:   map[string]string{"vehicle": secVehicles},
 			description: "Change any entry in Money: amount, type, account, category, person, note, date or the vehicle an expense was for. Only the fields given change. Find the id with list_transactions.",
 			write:       true,
 			params: []toolParam{
@@ -81,6 +85,7 @@ func init() {
 		},
 		agentTool{
 			name:        "save_account",
+			section:     secMoney,
 			description: "Add an account (bank, cash, wallet, card, savings, investment) or change one. Give account to change an existing one; leave it out to add a new one. Changing opening_balance moves the balance without adding an entry.",
 			write:       true,
 			params: []toolParam{
@@ -99,6 +104,7 @@ func init() {
 		},
 		agentTool{
 			name:        "save_category",
+			section:     secMoney,
 			description: "Add a spending or income category, or change one (rename, icon, archive). Give category to change an existing one.",
 			write:       true,
 			params: []toolParam{
@@ -113,6 +119,7 @@ func init() {
 		},
 		agentTool{
 			name:        "save_person",
+			section:     secMoney,
 			description: "Add someone they lend to or borrow from, or change their name, phone or note, or archive them. Give person to change an existing one.",
 			write:       true,
 			params: []toolParam{
@@ -125,7 +132,8 @@ func init() {
 			run: toolSavePerson,
 		},
 		agentTool{
-			name: "write_off_loan",
+			name:    "write_off_loan",
+			section: secMoney,
 			description: "Someone won't pay back what they owe: turn that money into an expense. Their latest loans become expenses on the days they were lent, " +
 				"so no account balance moves; the person's balance goes down.",
 			write: true,
@@ -139,6 +147,7 @@ func init() {
 		},
 		agentTool{
 			name:        "set_budget",
+			section:     secMoney,
 			description: "Set a monthly budget for a spending category, or the overall monthly budget when category is left out.",
 			write:       true,
 			params: []toolParam{
@@ -149,6 +158,7 @@ func init() {
 		},
 		agentTool{
 			name:        "save_service_rule",
+			section:     secVehicles,
 			description: "Set how often a vehicle needs a service (like 'General service' every 3000 km or 6 months), so Kosh reminds them. Give rule to change an existing one.",
 			write:       true,
 			params: []toolParam{
@@ -162,6 +172,7 @@ func init() {
 		},
 		agentTool{
 			name:        "delete",
+			section:     sectionAny,
 			description: "Delete something for good. Accounts, categories and people with entries can't be deleted; archive them instead. Ids are in get_lists, list_transactions and vehicle_status.",
 			write:       true,
 			destructive: true,
@@ -174,11 +185,13 @@ func init() {
 		},
 		agentTool{
 			name:        "interest_summary",
+			section:     secMoney,
 			description: "Interest the banks paid them (they don't keep interest), what they've given away, and what's left to give, by year.",
 			run:         toolInterest,
 		},
 		agentTool{
-			name: "kosh_api",
+			name:    "kosh_api",
+			section: sectionAny,
 			description: "Anything else the Kosh app can do, through its own API. Amounts here are in paise (₹1 = 100) and things are named by id. " +
 				"Reads (GET) work on any connection; changes need permission to add. Routes: " + strings.Join(koshAPIRoutes(), "; ") + ".",
 			mayWrite: true,
@@ -639,6 +652,13 @@ func toolDelete(ctx context.Context, a *api, c agentCaller, args map[string]any)
 	if !ok {
 		return nil, errTool("what must be one of transaction, account, category, person, vehicle, vehicle_log, vehicle_paper, service_rule, budget")
 	}
+	sec := secMoney
+	if strings.HasPrefix(what, "vehicle") || what == "service_rule" {
+		sec = secVehicles
+	}
+	if !c.can(sec) {
+		return nil, noSection(sec)
+	}
 	if ok, err := a.owned(ctx, d.table, id, c.uid); err != nil {
 		return nil, err
 	} else if !ok {
@@ -764,8 +784,12 @@ func toolKoshAPI(ctx context.Context, a *api, c agentCaller, args map[string]any
 	req := httptest.NewRequestWithContext(context.WithValue(ctx, uidKey{}, c.uid), method, path, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	mux := a.koshMux()
-	if _, pattern := mux.Handler(req); pattern == "" {
+	_, pattern := mux.Handler(req)
+	if pattern == "" {
 		return nil, errTool(method + " " + req.URL.Path + " isn't something agents can use. Routes: " + strings.Join(koshAPIRoutes(), "; "))
+	}
+	if err := c.allowRoute(pattern, body); err != nil {
+		return nil, err
 	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)

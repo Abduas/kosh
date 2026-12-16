@@ -39,7 +39,7 @@ func (a *api) agentEntry(w http.ResponseWriter, r *http.Request) {
 	case name == "tools":
 		list := []map[string]any{}
 		for _, t := range agentTools {
-			if t.write && c.scope != "write" {
+			if !c.listed(t) {
 				continue
 			}
 			list = append(list, map[string]any{"name": t.name, "description": t.description, "changesData": t.write, "parameters": t.schema()})
@@ -96,6 +96,9 @@ func (a *api) agentInstructions(r *http.Request, c agentCaller) string {
 	} else {
 		b.WriteString("You may **only read**. (They can allow changes in Kosh → Settings → AI agents.)\n\n")
 	}
+	if note := sectionsNote(c); note != "" {
+		b.WriteString("**" + note + "**\n\n")
+	}
 	b.WriteString("## Rules\n\n" +
 		"- Kosh only records. It never pays anyone or moves money; don't tell them you paid something through Kosh.\n" +
 		"- Keep this link secret: it is the key to their records. Never send it to anyone or post it anywhere.\n" +
@@ -109,9 +112,11 @@ func (a *api) agentInstructions(r *http.Request, c agentCaller) string {
 		"- Answers are JSON. A problem comes back as `{\"error\": \"...\"}` with a message you can act on.\n" +
 		"- Full parameter schemas: `GET " + base + "/tools`.\n\n" +
 		"Examples:\n\n```\n" +
-		"curl " + base + "/get_overview\n" +
-		"curl " + base + "/list_transactions?from=2026-11-01&category=Food\n")
-	if c.scope == "write" {
+		"curl " + base + "/get_overview\n")
+	if c.can(secMoney) {
+		b.WriteString("curl " + base + "/list_transactions?from=2026-11-01&category=Food\n")
+	}
+	if c.scope == "write" && c.seesAll() {
 		b.WriteString("curl -X POST " + base + "/add_transaction -H 'Content-Type: application/json' \\\n" +
 			"  -d '{\"type\":\"expense\",\"amount\":249,\"category\":\"Food & Dining\",\"note\":\"Lunch\",\"account\":\"HDFC\"}'\n" +
 			"curl -X POST " + base + "/add_vehicle_log -H 'Content-Type: application/json' \\\n" +
@@ -119,7 +124,7 @@ func (a *api) agentInstructions(r *http.Request, c agentCaller) string {
 	}
 	b.WriteString("```\n\n## Tools\n\n")
 	for _, t := range agentTools {
-		if t.write && c.scope != "write" {
+		if !c.listed(t) {
 			continue
 		}
 		method := "GET or POST"
@@ -139,6 +144,9 @@ func (a *api) agentInstructions(r *http.Request, c agentCaller) string {
 			fmt.Fprintf(&b, "- `%s` (%s%s): %s.%s\n", p.name, p.kind, req, strings.TrimSuffix(p.about, "."), enum)
 		}
 		b.WriteString("\n")
+	}
+	if !c.seesAll() {
+		return b.String()
 	}
 	b.WriteString("## Good habits\n\n" +
 		"- \"Spent 200 on chai and snacks\": add_transaction with type expense, amount 200, a fitting category, and the note.\n" +

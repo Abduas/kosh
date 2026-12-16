@@ -34,6 +34,8 @@ type agentCaller struct {
 	connID int64
 	name   string
 	scope  string // "read" or "write"
+	// sections it may see (agent_sections.go); nil is everything.
+	sections []string
 }
 
 type agentTool struct {
@@ -44,8 +46,12 @@ type agentTool struct {
 	// things on a connection allowed to (kosh_api).
 	destructive bool
 	mayWrite    bool
-	params      []toolParam
-	run         func(ctx context.Context, a *api, c agentCaller, args map[string]any) (any, error)
+	// section of Kosh it belongs to, and arguments that reach into another
+	// (agent_sections.go).
+	section   string
+	alsoNeeds map[string]string
+	params    []toolParam
+	run       func(ctx context.Context, a *api, c agentCaller, args map[string]any) (any, error)
 }
 
 type toolParam struct {
@@ -447,11 +453,14 @@ func agentVehicleLink(l *lookup, args map[string]any, vehicleID int64, categoryI
 var agentTools = []agentTool{
 	{
 		name:        "get_overview",
+		section:     sectionAny,
 		description: "Start here. Today's date, balances by account, this month's spending and income, who owes whom, which payment apps the person uses, vehicles, and anything due soon (insurance, PUC, tax, services).",
 		run:         toolOverview,
 	},
 	{
 		name:        "list_transactions",
+		section:     secMoney,
+		alsoNeeds:   map[string]string{"vehicle": secVehicles},
 		description: "Transactions, newest first. All filters are optional; account, category, person and vehicle take a name or id.",
 		params: []toolParam{
 			{name: "from", kind: "string", about: "First day, YYYY-MM-DD"},
@@ -468,6 +477,7 @@ var agentTools = []agentTool{
 	},
 	{
 		name:        "spending_summary",
+		section:     secMoney,
 		description: "Totals for a period: spent, income, money lent and borrowed, and spending by category.",
 		params: []toolParam{
 			{name: "from", kind: "string", about: "First day, YYYY-MM-DD", required: true},
@@ -477,17 +487,21 @@ var agentTools = []agentTool{
 	},
 	{
 		name:        "get_lists",
+		section:     sectionAny,
 		description: "The person's accounts, categories, people and vehicles, with ids. Use the names in other tools.",
 		run:         toolLists,
 	},
 	{
 		name:        "vehicle_status",
+		section:     secVehicles,
 		description: "Vehicles with their papers (insurance, PUC, road tax, RC, licence) and expiry dates, service schedules and what's due, mileage, and recent fuel and service logs.",
 		params:      []toolParam{{name: "vehicle", kind: "string", about: "Vehicle name, registration number or id; all vehicles when left out"}},
 		run:         toolVehicleStatus,
 	},
 	{
-		name: "add_transaction",
+		name:      "add_transaction",
+		section:   secMoney,
+		alsoNeeds: map[string]string{"vehicle": secVehicles},
 		description: "Record money that moved: an expense, income, a transfer between the person's accounts, or money lent/borrowed/repaid. " +
 			"Kosh only records; it never sends money. Fuel or other costs for a vehicle: pass vehicle (and litres/odometer for fuel).",
 		write: true,
@@ -509,6 +523,7 @@ var agentTools = []agentTool{
 	},
 	{
 		name:        "delete_transaction",
+		section:     secMoney,
 		description: "Delete any transaction, for good: a mistake, a duplicate, or one they ask to remove. Deleting a fuel or service entry also removes it from the vehicle.",
 		write:       true,
 		destructive: true,
@@ -517,6 +532,8 @@ var agentTools = []agentTool{
 	},
 	{
 		name:        "add_vehicle_log",
+		section:     secVehicles,
+		alsoNeeds:   map[string]string{"paid_from": secMoney},
 		description: "Log fuel, a service, another vehicle cost or an odometer reading. With paid_from it's also recorded as an expense in Money.",
 		write:       true,
 		params: []toolParam{
@@ -535,6 +552,8 @@ var agentTools = []agentTool{
 	},
 	{
 		name:        "add_vehicle_paper",
+		section:     secVehicles,
+		alsoNeeds:   map[string]string{"paid_from": secMoney},
 		description: "Save a vehicle paper's details, such as a renewed insurance policy or a new PUC certificate, so Kosh reminds the person before it expires.",
 		write:       true,
 		params: []toolParam{
@@ -601,11 +620,14 @@ func (a *api) runTool(ctx context.Context, c agentCaller, name string, args map[
 	if t.write && c.scope != "write" {
 		return nil, errTool("this connection is read-only; the person can allow changes in Kosh → Settings → AI agents")
 	}
-	if !agentLimiter.allow(c.connID, t.write) {
-		return nil, errTool("too many requests; wait a minute")
-	}
 	if args == nil {
 		args = map[string]any{}
+	}
+	if err := c.allowTool(t, args); err != nil {
+		return nil, err
+	}
+	if !agentLimiter.allow(c.connID, t.write) {
+		return nil, errTool("too many requests; wait a minute")
 	}
 	if t.write {
 		defer a.nudgeFriends(c.uid)
@@ -643,6 +665,52 @@ func toolOverview(ctx context.Context, a *api, c agentCaller, _ map[string]any) 
 		"payApps":   prefs.PayApps,
 		"addedHere": "Entries you add are marked as added by an agent in Kosh.",
 	}
+	if !c.seesAll() {
+		out["canSee"] = sectionsNote(c)
+	}
+	if c.can(secMoney) {
+		a.overviewMoney(ctx, c, l, now, prefs.MonthStart, out)
+	} else {
+		delete(out, "payApps")
+		if c.can(secMoneySummary) {
+			if s, err := toolMonthlyTotals(ctx, a, c, map[string]any{"months": 1}); err == nil {
+				out["thisMonth"] = s.(map[string]any)["months"].([]map[string]any)[0]
+			}
+		}
+	}
+
+	if c.can(secVehicles) && len(l.vehicles) > 0 {
+		items, err := a.dueReminders(ctx, c.uid, reminderToday())
+		if err == nil {
+			due := []string{}
+			for _, it := range items {
+				due = append(due, it.title)
+			}
+			out["dueSoon"] = due
+		}
+		vs := []map[string]any{}
+		for _, v := range l.vehicles {
+			if !v.Archived {
+				vs = append(vs, map[string]any{"name": v.Name, "kind": v.Kind, "registration": v.RegNumber, "odometerKm": v.Odometer})
+			}
+		}
+		out["vehicles"] = vs
+	}
+	if slices.Contains(prefs.Modules, "work") && c.can(secWork) {
+		if list, err := a.workReminders(ctx, c.uid, reminderToday()); err == nil {
+			due := []string{}
+			for _, it := range sortReminders(list) {
+				due = append(due, it.title)
+			}
+			out["workDueSoon"] = due
+			out["work"] = "Client work (domains, hosting, AMCs, bills): see work_status."
+		}
+	}
+	return out, nil
+}
+
+// overviewMoney adds balances, this month and who owes whom to the overview.
+func (a *api) overviewMoney(ctx context.Context, c agentCaller, l *lookup, now time.Time, monthStart int, out map[string]any) {
 	accounts := []map[string]any{}
 	var total int64
 	for _, x := range l.accounts {
@@ -657,7 +725,7 @@ func toolOverview(ctx context.Context, a *api, c agentCaller, _ map[string]any) 
 	out["accounts"] = accounts
 	out["totalBalance"] = rupees(total)
 
-	start := max(prefs.MonthStart, 1)
+	start := max(monthStart, 1)
 	from := time.Date(now.Year(), now.Month(), start, 0, 0, 0, 0, time.UTC)
 	if now.Day() < start {
 		from = from.AddDate(0, -1, 0)
@@ -676,35 +744,6 @@ func toolOverview(ctx context.Context, a *api, c agentCaller, _ map[string]any) 
 		}
 	}
 	out["people"] = map[string]any{"note": "owesYou is negative when the person owes them", "balances": owed}
-
-	if len(l.vehicles) > 0 {
-		items, err := a.dueReminders(ctx, c.uid, reminderToday())
-		if err == nil {
-			due := []string{}
-			for _, it := range items {
-				due = append(due, it.title)
-			}
-			out["dueSoon"] = due
-		}
-		vs := []map[string]any{}
-		for _, v := range l.vehicles {
-			if !v.Archived {
-				vs = append(vs, map[string]any{"name": v.Name, "kind": v.Kind, "registration": v.RegNumber, "odometerKm": v.Odometer})
-			}
-		}
-		out["vehicles"] = vs
-	}
-	if slices.Contains(prefs.Modules, "work") {
-		if list, err := a.workReminders(ctx, c.uid, reminderToday()); err == nil {
-			due := []string{}
-			for _, it := range sortReminders(list) {
-				due = append(due, it.title)
-			}
-			out["workDueSoon"] = due
-			out["work"] = "Client work (domains, hosting, AMCs, bills): see work_status."
-		}
-	}
-	return out, nil
 }
 
 func toolListTransactions(ctx context.Context, a *api, c agentCaller, args map[string]any) (any, error) {
@@ -843,7 +882,14 @@ func toolLists(ctx context.Context, a *api, c agentCaller, _ map[string]any) (an
 			vehicles = append(vehicles, map[string]any{"id": x.ID, "name": x.Name, "registration": x.RegNumber, "kind": x.Kind, "fuel": x.Fuel})
 		}
 	}
-	return map[string]any{"accounts": accounts, "expenseCategories": expense, "incomeCategories": income, "people": people, "vehicles": vehicles}, nil
+	out := map[string]any{}
+	if c.can(secMoney) {
+		out["accounts"], out["expenseCategories"], out["incomeCategories"], out["people"] = accounts, expense, income, people
+	}
+	if c.can(secVehicles) {
+		out["vehicles"] = vehicles
+	}
+	return out, nil
 }
 
 func toolVehicleStatus(ctx context.Context, a *api, c agentCaller, args map[string]any) (any, error) {

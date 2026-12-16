@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 // The remote MCP server at /mcp: Grok, ChatGPT, Claude and other assistants
@@ -123,14 +124,14 @@ func (a *api) mcpOne(r *http.Request, c agentCaller, m rpcMsg) map[string]any {
 			"supportedVersions": mcpVersions,
 			"capabilities":      map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":        map[string]any{"name": "kosh", "title": "Kosh", "version": "1.0"},
-			"instructions":      mcpInstructions,
+			"instructions":      strings.TrimSpace(mcpInstructions + "\n" + sectionsNote(c)),
 		})
 	case "ping":
 		return reply(map[string]any{})
 	case "tools/list":
 		tools := []map[string]any{}
 		for _, t := range agentTools {
-			if t.write && c.scope != "write" {
+			if !c.listed(t) {
 				continue
 			}
 			tools = append(tools, map[string]any{

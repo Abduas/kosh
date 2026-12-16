@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -35,6 +36,11 @@ func newTestServerDB(t *testing.T) (*httptest.Server, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	// Connection ids start at 1 in every test database; don't let one
+	// test's agent calls count against the next.
+	agentLimiter.mu.Lock()
+	agentLimiter.hits = map[int64][]time.Time{}
+	agentLimiter.mu.Unlock()
 	srv := httptest.NewServer(newServer(db))
 	t.Cleanup(srv.Close)
 	return srv, db

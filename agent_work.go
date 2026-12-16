@@ -25,7 +25,8 @@ func init() {
 
 	agentTools = append(agentTools,
 		agentTool{
-			name: "work_status",
+			name:    "work_status",
+			section: secWork,
 			description: "Their client work: clients, projects, everything that renews (domains, hosting, SSL, email…) with expiry dates, which account each is under, " +
 				"AMCs, and bills (open ones first). Use it before changing anything in Work.",
 			params: []toolParam{{name: "client", kind: "string", about: "Only this client (name or id)"}},
@@ -33,6 +34,7 @@ func init() {
 		},
 		agentTool{
 			name:        "add_client",
+			section:     secWork,
 			description: "Add a client they do work for.",
 			write:       true,
 			params: []toolParam{
@@ -46,6 +48,7 @@ func init() {
 		},
 		agentTool{
 			name:        "add_project",
+			section:     secWork,
 			description: "Add a project (a website or app) for a client, or their own with no client.",
 			write:       true,
 			params: []toolParam{
@@ -57,7 +60,8 @@ func init() {
 			run: toolAddProject,
 		},
 		agentTool{
-			name: "add_renewal",
+			name:    "add_renewal",
+			section: secWork,
 			description: "Track something that renews: a domain, hosting, SSL, email, server, app store account or software. A domain's registrar and expiry are " +
 				"looked up from its registry automatically, so expires_on can be left out for domains. Each item is billed on its own, so a site's domain and hosting are two items.",
 			write: true,
@@ -80,6 +84,8 @@ func init() {
 		},
 		agentTool{
 			name:        "renew_item",
+			section:     secWork,
+			alsoNeeds:   map[string]string{"paid_from": secMoney},
 			description: "Record that something was renewed: its new expiry and what it cost, optionally as an expense from an account.",
 			write:       true,
 			params: []toolParam{
@@ -93,6 +99,7 @@ func init() {
 		},
 		agentTool{
 			name:        "add_amc",
+			section:     secWork,
 			description: "Add an AMC, retainer or any recurring charge to a client. Kosh makes a bill for each cycle a month ahead and reminds them to collect.",
 			write:       true,
 			params: []toolParam{
@@ -107,6 +114,7 @@ func init() {
 		},
 		agentTool{
 			name:        "add_bill",
+			section:     secWork,
 			description: "Bill a client for one-off work (a new page, a fix, the balance of a website build).",
 			write:       true,
 			params: []toolParam{
@@ -119,6 +127,8 @@ func init() {
 		},
 		agentTool{
 			name:        "mark_bill_paid",
+			section:     secWork,
+			alsoNeeds:   map[string]string{"paid_into": secMoney},
 			description: "Mark a client's bill paid. With paid_into it's also recorded as income in that account.",
 			write:       true,
 			params: []toolParam{

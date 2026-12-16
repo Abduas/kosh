@@ -3,12 +3,13 @@ import { Bot, Check, Copy, MessageCircle, Send, Unplug } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Sheet } from '../components/Sheet'
-import { Button, Card, EmptyState, Field, Glyph, ScreenHeader, SectionTitle, Segmented, TextInput, cn } from '../components/ui'
-import { api, errorMessage, type AgentConn, type AgentKey } from '../lib/api'
+import { Button, Card, Chip, EmptyState, Field, Glyph, ScreenHeader, SectionTitle, Segmented, TextInput, cn } from '../components/ui'
+import { api, errorMessage, type AgentConn, type AgentKey, type AgentSection, type Prefs } from '../lib/api'
 import { platform } from '../lib/device'
 import { haptic } from '../lib/look'
-import { queryClient } from '../lib/queries'
+import { queryClient, useBootstrap } from '../lib/queries'
 import { clearParam, useLocation } from '../lib/router'
+import { modulesOf } from '../lib/vehicles'
 
 // Settings → AI agents: talk to Kosh from WhatsApp (Instinct), Grok,
 // ChatGPT, Claude or any agent with its own computer.
@@ -150,7 +151,7 @@ export function AgentsScreen() {
       )}
 
       <p className="mt-6 px-1 text-[12px] leading-relaxed text-ink-3">
-        Agents can read your records and, if you allow it, change anything in them, just as you can in the app: add, edit and delete entries, accounts, people, vehicles and papers. They can’t move money or touch your login. Every entry an agent adds is marked in Kosh.
+        Agents can read your records and, if you allow it, change anything in them, just as you can in the app: add, edit and delete entries, accounts, people, vehicles and papers. You choose which parts each one can see. They can’t move money or touch your login. Every entry an agent adds is marked in Kosh.
       </p>
 
       <ConnectSheet kind={open} onClose={() => setOpen(null)} mcpUrl={q.data?.mcpUrl ?? `${location.origin}/mcp`} />
@@ -163,6 +164,11 @@ function ConnectionCard({ c }: { c: AgentConn }) {
   const setScope = useMutation({
     mutationFn: (scope: 'read' | 'write') => api('PATCH', `/api/agents/${c.id}`, { scope }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['agents'] }),
+  })
+  const setSections = useMutation({
+    mutationFn: (sections: AgentSection[] | null) => api('PATCH', `/api/agents/${c.id}`, { sections }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['agents'] }),
+    onError: (e) => toast.error(errorMessage(e)),
   })
   const remove = useMutation({
     mutationFn: () => api('DELETE', `/api/agents/${c.id}`),
@@ -209,6 +215,65 @@ function ConnectionCard({ c }: { c: AgentConn }) {
           { value: 'read', label: 'See only' },
         ]}
       />
+      <SectionChips value={c.sections} onChange={(s) => setSections.mutate(s)} />
+    </div>
+  )
+}
+
+const SECTION_LABELS: Record<AgentSection, string> = {
+  money: 'Money',
+  money_summary: 'Monthly totals',
+  vehicles: 'Vehicles',
+  work: 'Client work',
+  invest: 'Invest',
+}
+
+/** The parts of Kosh this person uses, which an agent can be let into. */
+function availableSections(prefs: Prefs | undefined): AgentSection[] {
+  const mods = modulesOf(prefs)
+  const out: AgentSection[] = []
+  if (mods.includes('finance')) out.push('money')
+  if (mods.includes('vehicles')) out.push('vehicles')
+  if (mods.includes('work')) out.push('work')
+  return out
+}
+
+/**
+ * What an agent can see. All on is null: everything, including parts added
+ * later. Turning Money off leaves Monthly totals on, which is what a research
+ * agent needs to know how much there is to invest.
+ */
+function SectionChips({ value, onChange }: { value: AgentSection[] | null; onChange: (s: AgentSection[] | null) => void }) {
+  const avail = availableSections(useBootstrap().data?.user.prefs)
+  const current = value ?? avail
+  const on = (s: AgentSection) => current.includes(s)
+  const toggle = (s: AgentSection) => {
+    haptic(6)
+    let next = on(s) ? current.filter((x) => x !== s) : [...current, s]
+    if (s === 'money') next = on('money') ? [...next.filter((x) => x !== 'money_summary'), 'money_summary'] : next.filter((x) => x !== 'money_summary')
+    if (next.length === 0) {
+      toast.error('Leave it at least one part of Kosh')
+      return
+    }
+    onChange(avail.every((x) => next.includes(x)) ? null : next)
+  }
+  const shown: AgentSection[] = avail.includes('money') && !on('money') ? [...avail, 'money_summary'] : avail
+  return (
+    <div className="mt-3">
+      <p className="mb-1.5 px-1 text-[12px] font-medium text-ink-3">Can see</p>
+      <div className="flex flex-wrap gap-1.5">
+        {shown.map((s) => (
+          <Chip key={s} active={on(s)} onClick={() => toggle(s)}>
+            {on(s) && <Check className="size-3.5" strokeWidth={3} />}
+            {SECTION_LABELS[s]}
+          </Chip>
+        ))}
+      </div>
+      {!on('money') && avail.includes('money') && (
+        <p className="mt-1.5 px-1 text-[12px] leading-snug text-ink-3">
+          {on('money_summary') ? 'It sees what you earn, spend and save each month, but no transactions, people or notes.' : 'It sees nothing about your money.'}
+        </p>
+      )}
     </div>
   )
 }
@@ -273,8 +338,9 @@ function ConnectorFlow({ info, mcpUrl }: { info: AgentInfo; mcpUrl: string }) {
 function LinkFlow({ info, onDone }: { info: AgentInfo; onDone: () => void }) {
   const [name, setName] = useState(info.id === 'instinct' ? 'Instinct' : '')
   const [scope, setScope] = useState<'write' | 'read'>('write')
+  const [sections, setSections] = useState<AgentSection[] | null>(null)
   const create = useMutation({
-    mutationFn: () => api<AgentKey>('POST', '/api/agents', { name: name.trim() || info.name, scope }),
+    mutationFn: () => api<AgentKey>('POST', '/api/agents', { name: name.trim() || info.name, scope, sections }),
     onSuccess: () => {
       haptic(15)
       queryClient.invalidateQueries({ queryKey: ['agents'] })
@@ -314,6 +380,7 @@ function LinkFlow({ info, onDone }: { info: AgentInfo; onDone: () => void }) {
               </button>
             ))}
           </div>
+          <SectionChips value={sections} onChange={setSections} />
         </div>
         <Button size="lg" className="w-full" loading={create.isPending} onClick={() => create.mutate()}>
           Make the link

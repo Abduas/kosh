@@ -546,6 +546,9 @@ var migrations = []string{
 		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
 		PRIMARY KEY (user_id, tx_id)
 	);`,
+	// Which parts of Kosh an agent connection may see (agent_sections.go);
+	// NULL is everything, as before.
+	`ALTER TABLE agent_connections ADD COLUMN sections TEXT;`,
 }
 
 func migrate(db *sql.DB) error {

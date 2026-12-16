@@ -155,13 +155,16 @@ Then the **two-source rule:** if a TASIS ratio lands within 2 points of its limi
 
 ## Phases
 
-### Phase 0 · Agent permissions per section
+### Phase 0 · Agent permissions per section (built 2026-12-16)
 
-- Migration: add `sections TEXT` (NULL = everything) and `capabilities TEXT` to `agent_connections`.
-- Sections: `money`, `people`, `vehicles`, `work`, `invest`, `money_summary` (monthly income, spending and surplus only).
-- Every tool declares its section. `kosh_api` checks the path against the connection's sections.
-- The OAuth consent screen and the Agents screen let the owner tick sections and capabilities.
-- Tests: a connection without `money` can't read transactions through tools or `kosh_api`.
+- Migration: `sections TEXT` on `agent_connections` (NULL = everything, so existing connections keep working). The `capabilities` column waits for Phase 4.
+- Sections: `money` (accounts, transactions, people and loans, budgets, interest), `money_summary`, `vehicles`, `work`, `invest`. Logic lives in `agent_sections.go`.
+- Every tool declares its section, and `alsoNeeds` covers arguments that reach another one (`paid_from` on a vehicle log needs Money). `get_overview` and `get_lists` show only allowed parts. `delete` checks per kind. `kosh_api` checks the route, plus links in the body, and refuses `/api/bootstrap` unless the connection sees everything.
+- New tool `monthly_totals` (section `money_summary`): income, spending and savings per month with averages, and nothing else.
+- Tool lists, the private-link instructions and MCP `initialize` all tell the agent what it can see.
+- Settings → AI agents: "Can see" toggles on each connection and when making a link. All on is stored as everything. Turning Money off keeps Monthly totals.
+- OAuth connections start with everything. The owner narrows them afterwards (no change to the consent page).
+- Tests: `agent_sections_test.go`.
 
 ### Phase 1 · Money plan and zakat
 
