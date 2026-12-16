@@ -79,7 +79,11 @@ export type AssetKind = 'stock' | 'etf' | 'fund'
 
 export type Asset = { id: number; isin: string | null; symbol: string; exchange: string; name: string; kind: AssetKind }
 
-export type Holding = Asset & { broker: 'own' | 'zerodha'; qty: number; cost: number; value: number | null; pricedOn: string | null }
+export type Verdict = 'halal' | 'not_halal' | 'doubtful' | 'unknown'
+
+export type ShariahBrief = { verdict: Verdict; reason: string }
+
+export type Holding = Asset & { broker: 'own' | 'zerodha'; qty: number; cost: number; value: number | null; pricedOn: string | null; shariah?: ShariahBrief }
 
 export type HoldingTotals = { count: number; cost: number; value: number; unpriced: number }
 
@@ -87,7 +91,7 @@ export type Holdings = {
   holdings: Holding[]
   totals: HoldingTotals
   zerodha: { configured: boolean; sync: { syncedAt: string; holdings: number; note: string } | null }
-  watch: (Asset & { note: string; addedAt: string })[]
+  watch: (Asset & { note: string; addedAt: string; price: number | null; priceOn: string | null; shariah?: ShariahBrief })[]
 }
 
 export type Trade = { id: number; asset: Asset; broker: string; side: 'buy' | 'sell'; qty: number; amount: number; charges: number; tradedOn: string; source: string; note: string }
@@ -120,6 +124,76 @@ export function useWatch() {
 
 export function useUnwatch() {
   return useMutation({ mutationFn: (assetId: number) => api('DELETE', `/api/invest/watch/${assetId}`), onSuccess: refresh })
+}
+
+export type ScreenRatio = { key: string; label: string; value: number; limit: number; pass: boolean }
+export type ScreenResult = { method: 'tasis' | 'aaoifi'; pass: boolean | null; ratios: ScreenRatio[]; note?: string }
+export type Figure = { value: number; source: string; location?: string; quote?: string }
+
+export type ShariahStatus = ShariahBrief & {
+  index: { name: string; asOf: string; member: boolean; industry?: string } | null
+  tasis: ScreenResult | null
+  aaoifi: ScreenResult | null
+  figures: { id: number; periodEnd: string; basis: string; figures: Record<string, Figure>; by: string; note: string; at: string } | null
+  business: { id: number; verdict: string; summary: string; sources: string[]; by: string; at: string } | null
+  purify: number | null
+  disagreement?: string
+}
+
+export type Indicators = {
+  price: number
+  onDate: string
+  sessions: number
+  change: number | null
+  sma50: number | null
+  sma200: number | null
+  rsi14: number | null
+  high52: number | null
+  low52: number | null
+  fromHigh: number | null
+  volatility: number | null
+  return1y: number | null
+}
+
+export type StockView = {
+  asset: Asset
+  listing: { symbol: string; name: string; series: string; exchange: string; lastOn: string } | null
+  indicators: Indicators | null
+  shariah: ShariahStatus | null
+  versions: { id: number; periodEnd: string; basis: string; by: string; at: string }[]
+  held: Holding | null
+  watched: boolean
+  chart: { d: string; p: number }[]
+}
+
+export type IndexLists = {
+  nifty500: { asOf: string; members: number } | null
+  shariah: { asOf: string; members: number; source: string; by: string } | null
+  pricesOn: string
+}
+
+export function useStock(id: number) {
+  return useQuery({ queryKey: ['invest', 'stock', id], queryFn: () => api<StockView>('GET', `/api/invest/assets/${id}`) })
+}
+
+export function useIndexLists() {
+  return useQuery({ queryKey: ['invest', 'index-lists'], queryFn: () => api<IndexLists>('GET', '/api/invest/index-lists') })
+}
+
+export function useUploadIndexList() {
+  return useMutation({
+    mutationFn: (body: { csv: string; asOf: string; source?: string }) =>
+      api<{ members: number; changed: boolean; unknown: string[]; notInNifty500: string[] }>('POST', '/api/invest/index-lists', body),
+    onSuccess: refresh,
+  })
+}
+
+/** How a verdict looks: words and a tone. */
+export const verdicts: Record<Verdict, { label: string; tone: string }> = {
+  halal: { label: 'Halal', tone: 'bg-pos/12 text-pos' },
+  not_halal: { label: 'Not halal', tone: 'bg-neg/12 text-neg' },
+  doubtful: { label: 'Doubtful', tone: 'bg-warn/12 text-warn' },
+  unknown: { label: 'Not checked', tone: 'bg-surface-2 text-ink-3' },
 }
 
 export const assetKinds: Record<AssetKind, string> = { stock: 'Stock', etf: 'ETF', fund: 'Mutual fund' }

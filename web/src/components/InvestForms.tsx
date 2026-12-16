@@ -19,9 +19,16 @@ import {
   useSavePlan,
   useSaveRate,
   useTrades,
+  useIndexLists,
+  useStock,
   useUnwatch,
+  useUploadIndexList,
   useWatch,
+  verdicts,
   type AssetKind,
+  type ScreenResult,
+  type StockView,
+  type Verdict,
   type Holding,
   type InvestBucket,
   type InvestGoal,
@@ -53,6 +60,8 @@ export function InvestSheets() {
     holding: s?.kind === 'holding' ? assetLabel(s.holding) : '',
     tradebook: 'Zerodha tradebook',
     watch: 'Watch a stock or fund',
+    stock: s?.kind === 'stock' ? s.label : '',
+    'shariah-list': 'Nifty500 Shariah list',
   }
   return (
     <Sheet open={!!sheet} onOpenChange={(o) => !o && closeInvestSheet()} title={s ? titles[s.kind] : ''}>
@@ -67,6 +76,8 @@ export function InvestSheets() {
       {s?.kind === 'holding' && <HoldingDetail key={key} holding={s.holding} />}
       {s?.kind === 'tradebook' && <TradebookForm key={key} />}
       {s?.kind === 'watch' && <WatchForm key={key} />}
+      {s?.kind === 'stock' && <StockPanel key={key} assetId={s.assetId} />}
+      {s?.kind === 'shariah-list' && <ShariahListForm key={key} />}
     </Sheet>
   )
 }
@@ -619,6 +630,8 @@ function HoldingDetail({ holding: h }: { holding: Holding }) {
       </div>
       {h.broker === 'zerodha' && <p className="px-1 text-[12px] text-ink-3">As Zerodha showed it at the last sync. Sync again to refresh.</p>}
 
+      <StockPanel assetId={h.id} />
+
       {trades && trades.length > 0 && (
         <div>
           <p className="mb-2 px-1 text-[13px] font-medium text-ink-2">Trades</p>
@@ -655,6 +668,180 @@ function HoldingDetail({ holding: h }: { holding: Holding }) {
           </Button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** A small rounded badge with the Shariah verdict. */
+export function VerdictBadge({ verdict, className }: { verdict: Verdict; className?: string }) {
+  const v = verdicts[verdict]
+  return <span className={cn('inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold', v.tone, className)}>{v.label}</span>
+}
+
+const pct = (n: number | null | undefined, digits = 1) => (n == null ? '—' : `${n.toLocaleString('en-IN', { maximumFractionDigits: digits })}%`)
+const rupee = (n: number | null | undefined) => (n == null ? '—' : `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`)
+
+function Sparkline({ points }: { points: { p: number }[] }) {
+  if (points.length < 2) return null
+  const w = 300, h = 64
+  const ps = points.map((x) => x.p)
+  const lo = Math.min(...ps), hi = Math.max(...ps), span = hi - lo || 1
+  const d = ps.map((p, i) => `${((i / (ps.length - 1)) * w).toFixed(1)},${(h - 4 - ((p - lo) / span) * (h - 8)).toFixed(1)}`).join(' ')
+  const up = ps[ps.length - 1] >= ps[0]
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-16 w-full" aria-hidden>
+      <polyline points={d} fill="none" strokeWidth={2} vectorEffect="non-scaling-stroke" className={up ? 'stroke-pos' : 'stroke-neg'} />
+    </svg>
+  )
+}
+
+function Ratios({ s, title }: { s: ScreenResult; title: string }) {
+  return (
+    <div>
+      <p className="mb-1.5 flex items-center gap-2 px-1 text-[13px] font-medium text-ink-2">
+        {title}
+        {s.pass != null && <VerdictBadge verdict={s.pass ? 'halal' : 'not_halal'} className="!text-[10px]" />}
+      </p>
+      {s.ratios.length > 0 ? (
+        <div className="overflow-hidden rounded-2xl bg-surface-2">
+          {s.ratios.map((r, i) => (
+            <div key={r.key} className={cn('flex items-center gap-3 px-3.5 py-2.5', i > 0 && 'border-t border-line')}>
+              <span className="min-w-0 flex-1 text-[13px] text-ink-2">{r.label}</span>
+              <span className={cn('text-[14px] font-semibold tnum', r.pass ? 'text-pos' : 'text-neg')}>{pct(r.value, 2)}</span>
+              <span className="w-14 text-right text-[12px] text-ink-3 tnum">max {r.limit}%</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {s.note && <p className="mt-1 px-1 text-[12px] text-ink-3">{s.note}</p>}
+    </div>
+  )
+}
+
+/** What Kosh knows about one stock: the Shariah verdict and why, and its price. */
+export function StockPanel({ assetId }: { assetId: number }) {
+  const q = useStock(assetId)
+  const v: StockView | undefined = q.data
+  if (!v) return <div className="h-24 animate-pulse rounded-2xl bg-surface-2" />
+  const sh = v.shariah
+  const ind = v.indicators
+  const stat = (label: string, value: string, tone?: string) => (
+    <div className="rounded-2xl bg-surface-2 px-3 py-2.5">
+      <p className="text-[12px] text-ink-3">{label}</p>
+      <p className={cn('text-[15px] font-semibold tnum', tone)}>{value}</p>
+    </div>
+  )
+  return (
+    <div className="space-y-4">
+      {sh && (
+        <div className="rounded-2xl bg-surface-2 px-3.5 py-3">
+          <div className="flex items-center gap-2">
+            <p className="text-[13px] font-medium text-ink-2">Shariah · TASIS</p>
+            <VerdictBadge verdict={sh.verdict} />
+          </div>
+          <p className="mt-1.5 text-[14px] leading-snug">{sh.reason}</p>
+          {sh.disagreement && <p className="mt-1.5 text-[13px] leading-snug text-warn">{sh.disagreement}</p>}
+          {sh.purify != null && (
+            <p className="mt-1.5 text-[13px] text-ink-2">
+              Purify: give away {pct(sh.purify, 2)} of its dividends.
+            </p>
+          )}
+          <p className="mt-1.5 text-[12px] text-ink-3">
+            {[
+              sh.figures && `Figures for the year to ${shortDate(sh.figures.periodEnd)} (${sh.figures.basis}), from ${sh.figures.by}`,
+              sh.business && `Business reviewed by ${sh.business.by}`,
+              sh.index && `Nifty500 Shariah list of ${shortDate(sh.index.asOf)}`,
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'Not a fatwa: Kosh shows the method and numbers behind it.'}
+          </p>
+        </div>
+      )}
+      {sh?.tasis && <Ratios s={sh.tasis} title="TASIS ratios" />}
+      {sh?.aaoifi && <Ratios s={sh.aaoifi} title="AAOIFI ratios" />}
+      {sh?.business && (
+        <div className="px-1 text-[13px] leading-snug text-ink-2">
+          <span className="font-medium">Business: </span>
+          {sh.business.summary}
+        </div>
+      )}
+
+      {ind ? (
+        <div>
+          <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">
+            Price · {shortDate(ind.onDate)}
+          </p>
+          <div className="rounded-2xl bg-surface-2 px-3.5 py-3">
+            <div className="flex items-baseline gap-2">
+              <span className="text-[22px] font-bold tnum">{rupee(ind.price)}</span>
+              {ind.change != null && <span className={cn('text-[13px] font-semibold tnum', ind.change >= 0 ? 'text-pos' : 'text-neg')}>{ind.change >= 0 ? '+' : ''}{pct(ind.change, 2)}</span>}
+            </div>
+            <Sparkline points={v.chart} />
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {stat('52-week range', ind.low52 != null ? `${rupee(ind.low52)} – ${rupee(ind.high52)}` : '—')}
+            {stat('Below the high', pct(ind.fromHigh))}
+            {stat('50-day average', rupee(ind.sma50))}
+            {stat('200-day average', rupee(ind.sma200))}
+            {stat('RSI (14)', ind.rsi14 == null ? '—' : ind.rsi14.toFixed(0), ind.rsi14 == null ? undefined : ind.rsi14 >= 70 ? 'text-warn' : ind.rsi14 <= 30 ? 'text-accent' : undefined)}
+            {stat('Over a year', pct(ind.return1y), ind.return1y == null ? undefined : ind.return1y >= 0 ? 'text-pos' : 'text-neg')}
+          </div>
+          {ind.sessions < 200 && <p className="mt-1 px-1 text-[12px] text-ink-3">Kosh has {ind.sessions} days of prices so far; the longer averages fill in as more come.</p>}
+        </div>
+      ) : (
+        v.asset.kind !== 'fund' && <p className="px-1 text-[13px] text-ink-3">No prices yet. Kosh fetches them every weekday evening.</p>
+      )}
+    </div>
+  )
+}
+
+function ShariahListForm() {
+  const file = useRef<HTMLInputElement>(null)
+  const lists = useIndexLists().data
+  const up = useUploadIndexList()
+  const [asOf, setAsOf] = useState(ymd(new Date()))
+  const pick = async (f: File | undefined) => {
+    if (!f) return
+    if (f.size > 1 << 20) return toast.error('That file is too big for an index list')
+    up.mutate(
+      { csv: await f.text(), asOf, source: 'Uploaded CSV' },
+      {
+        onSuccess: (r) => {
+          haptic(12)
+          toast.success(`${r.members} stocks ${r.changed ? 'saved' : 'confirmed, no change'}`, {
+            description: r.unknown.length ? `Not known yet: ${r.unknown.slice(0, 5).join(', ')}` : undefined,
+          })
+          closeInvestSheet()
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    )
+  }
+  return (
+    <div className="space-y-4">
+      <p className="text-[14px] leading-relaxed text-ink-2">
+        TASIS screens the Nifty 500 every month; the stocks that pass make the Nifty500 Shariah index. Kosh uses the list for stocks it has no figures for.
+      </p>
+      {lists?.shariah ? (
+        <p className="rounded-2xl bg-surface-2 px-3.5 py-2.5 text-[13px] text-ink-2">
+          Kosh has the list of {shortDate(lists.shariah.asOf)}: {lists.shariah.members} stocks, from {lists.shariah.by}.
+        </p>
+      ) : (
+        <p className="rounded-2xl bg-surface-2 px-3.5 py-2.5 text-[13px] text-ink-2">Kosh doesn’t have the list yet.</p>
+      )}
+      <ol className="list-decimal space-y-1.5 pl-5 text-[14px] leading-relaxed text-ink-2">
+        <li>On nseindia.com, open Indices → NIFTY500 SHARIAH.</li>
+        <li>Tap Download (.csv) under the list of stocks.</li>
+        <li>Choose the file here.</li>
+      </ol>
+      <p className="px-1 text-[12px] text-ink-3">Or ask your AI agent: it can fetch the list in its browser and send it to Kosh.</p>
+      <Field label="List as of">
+        <TextInput type="date" value={asOf} max={ymd(new Date())} onChange={(e) => setAsOf(e.target.value)} />
+      </Field>
+      <input ref={file} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
+      <Button size="lg" className="w-full" loading={up.isPending} icon={<FileUp className="size-5" />} onClick={() => file.current?.click()}>
+        Choose the CSV
+      </Button>
     </div>
   )
 }

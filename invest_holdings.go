@@ -179,6 +179,7 @@ type holding struct {
 	Cost     int64   `json:"cost"`
 	Value    *int64  `json:"value"`
 	PricedOn *string `json:"pricedOn"`
+	Shariah  *shariahBrief `json:"shariah,omitempty"`
 	qtyMilli int64
 }
 
@@ -312,7 +313,10 @@ func (a *api) loadHoldings(ctx context.Context, uid int64) ([]holding, error) {
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return worth(out[i]) > worth(out[j]) })
+	// The day's market price, when it's newer than the broker's.
+	if err := a.priceHoldings(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -362,6 +366,10 @@ func (a *api) getHoldings(w http.ResponseWriter, r *http.Request, uid int64) {
 	}
 	watch, err := a.loadWatch(ctx, uid)
 	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if err := a.briefShariah(ctx, uid, list, watch); err != nil {
 		serverError(w, err)
 		return
 	}
@@ -662,8 +670,11 @@ func parseTradeDate(s string) (string, bool) {
 
 type watched struct {
 	investAsset
-	Note    string `json:"note"`
-	AddedAt string `json:"addedAt"`
+	Note    string        `json:"note"`
+	AddedAt string        `json:"addedAt"`
+	Price   *float64      `json:"price"` // rupees, the last close Kosh has
+	PriceOn *string       `json:"priceOn"`
+	Shariah *shariahBrief `json:"shariah,omitempty"`
 }
 
 func (a *api) loadWatch(ctx context.Context, uid int64) ([]watched, error) {

@@ -55,9 +55,10 @@ type agentTool struct {
 }
 
 type toolParam struct {
-	name, kind, about string // kind: string, number, boolean
+	name, kind, about string // kind: string, number, boolean, object, array
 	required          bool
 	enum              []string
+	items             map[string]any // an array's items; strings when left out
 }
 
 // schema is the tool's JSON Schema for MCP.
@@ -68,6 +69,12 @@ func (t agentTool) schema() map[string]any {
 		x := map[string]any{"type": p.kind, "description": p.about}
 		if len(p.enum) > 0 {
 			x["enum"] = p.enum
+		}
+		if p.kind == "array" {
+			x["items"] = p.items
+			if p.items == nil {
+				x["items"] = map[string]any{"type": "string"}
+			}
 		}
 		props[p.name] = x
 		if p.required {

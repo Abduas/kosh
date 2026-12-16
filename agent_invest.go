@@ -101,6 +101,9 @@ func holdingForAgent(h holding) map[string]any {
 	if h.Value != nil {
 		m["value"] = rupees(*h.Value)
 	}
+	if h.Shariah != nil {
+		m["shariah"] = h.Shariah
+	}
 	return m
 }
 
@@ -117,18 +120,23 @@ func toolListHoldings(ctx context.Context, a *api, c agentCaller, _ map[string]a
 	if err != nil {
 		return nil, err
 	}
+	if err := a.briefShariah(ctx, c.uid, list, watch); err != nil {
+		return nil, err
+	}
 	holdings := []map[string]any{}
 	for _, h := range list {
 		holdings = append(holdings, holdingForAgent(h))
 	}
 	watching := []map[string]any{}
 	for _, x := range watch {
-		watching = append(watching, map[string]any{"assetId": x.ID, "symbol": x.Symbol, "name": x.Name, "isin": x.ISIN, "kind": x.Kind, "note": x.Note})
+		watching = append(watching, map[string]any{"assetId": x.ID, "symbol": x.Symbol, "name": x.Name, "isin": x.ISIN, "kind": x.Kind, "note": x.Note,
+			"price": x.Price, "priceOn": x.PriceOn, "shariah": x.Shariah})
 	}
 	t := totalHoldings(list)
 	out := map[string]any{"currency": "INR, amounts in rupees", "holdings": holdings, "watching": watching,
 		"totals": map[string]any{"count": t.Count, "cost": rupees(t.Cost), "value": rupees(t.Value), "withoutPrice": t.Unpriced},
-		"note":   "Value is units × the last price Kosh has; holdings without a price count at cost in the total. Zerodha holdings are as of the last sync, which only the owner can start."}
+		"note": "Value is units × the last price Kosh has; holdings without a price count at cost in the total. Zerodha holdings are as of the last sync, which only the owner can start. " +
+			"shariah is Kosh's verdict (TASIS by default: halal, not_halal, doubtful or unknown) and why; get_stock has the numbers behind it."}
 	if s, ok := syncs[brokerZerodha]; ok {
 		out["zerodhaSyncedAt"] = s.SyncedAt
 	}

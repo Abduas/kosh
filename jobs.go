@@ -23,6 +23,10 @@ var jobs = map[string]func(ctx context.Context, db *sql.DB) (string, error){
 	// Tells people what linked friends added or changed, if the app didn't
 	// already (friends.go). Schedule: */15 * * * *
 	"friend-updates": friendUpdates,
+	// Share prices, fund NAVs, gold and silver rates and the Nifty 500 list,
+	// then the Shariah check of everyone's stocks (invest_market.go).
+	// Schedule: CRON_TZ=Asia/Kolkata 30 19 * * 1-5
+	"invest-market": investMarket,
 }
 
 // cleanupSessions deletes expired sign-ins. Suggested schedule: daily.

@@ -2,11 +2,11 @@ import { ChevronRight, Plus, RefreshCw, Settings as SettingsIcon, SlidersHorizon
 import { format, parseISO } from 'date-fns'
 import { useEffect, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { UnwatchButton } from '../components/InvestForms'
+import { UnwatchButton, VerdictBadge } from '../components/InvestForms'
 import { BigAmount } from '../components/Money'
 import { Button, Card, EmptyState, Glyph, IconButton, ProgressBar, SectionTitle, Skeleton, cn } from '../components/ui'
 import { money, shortDate } from '../lib/format'
-import { assetKinds, assetLabel, daysWords, grams, metalIcon, purityLabel, units, useHoldings, useInvest, type Invest, type Metal } from '../lib/invest'
+import { assetKinds, assetLabel, daysWords, grams, metalIcon, purityLabel, units, useHoldings, useIndexLists, useInvest, type Invest, type Metal } from '../lib/invest'
 import { haptic } from '../lib/look'
 import { clearParam, navigate, useLocation } from '../lib/router'
 import { openInvestSheet } from '../lib/store'
@@ -523,7 +523,12 @@ export function InvestHoldings() {
                   return (
                     <Row
                       key={`${x.broker}-${x.id}`}
-                      left={assetLabel(x)}
+                      left={
+                        <span className="flex items-center gap-2">
+                          <span className="truncate">{assetLabel(x)}</span>
+                          {x.shariah && x.kind === 'stock' && <VerdictBadge verdict={x.shariah.verdict} />}
+                        </span>
+                      }
                       sub={`${units(x.qty)} ${x.kind === 'fund' ? 'units' : x.qty === 1 ? 'share' : 'shares'} · ${x.broker === 'zerodha' ? 'Zerodha' : assetKinds[x.kind]}`}
                       right={money(x.value ?? x.cost)}
                       rightSub={g != null ? <span className={g >= 0 ? 'text-pos' : 'text-neg'}>{money(g, { sign: true })}</span> : 'at cost'}
@@ -543,16 +548,28 @@ export function InvestHoldings() {
             <Rows>
               {h.watch.map((w) => (
                 <div key={w.id} className="flex items-center gap-3 px-4 py-3">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] font-medium">{assetLabel(w)}</span>
-                    <span className="block truncate text-[12px] text-ink-3">{w.note || assetKinds[w.kind]}</span>
-                  </span>
+                  <button
+                    className="press min-w-0 flex-1 text-left"
+                    onClick={() => {
+                      haptic(5)
+                      openInvestSheet({ kind: 'stock', assetId: w.id, label: assetLabel(w) })
+                    }}
+                  >
+                    <span className="flex items-center gap-2 text-[15px] font-medium">
+                      <span className="truncate">{assetLabel(w)}</span>
+                      {w.shariah && w.kind === 'stock' && <VerdictBadge verdict={w.shariah.verdict} />}
+                    </span>
+                    <span className="block truncate text-[12px] text-ink-3">
+                      {[w.price != null ? `₹${w.price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : '', w.note || assetKinds[w.kind]].filter(Boolean).join(' · ')}
+                    </span>
+                  </button>
                   <UnwatchButton assetId={w.id} />
                 </div>
               ))}
             </Rows>
           )}
           <AddRow label="Watch a stock or fund" onClick={() => openInvestSheet({ kind: 'watch' })} />
+          <ShariahListCard />
           <div className="mt-2 flex justify-center">
             <button onClick={() => openInvestSheet({ kind: 'tradebook' })} className="press text-[13px] font-medium text-ink-3 underline-offset-2 hover:underline">
               Import a Zerodha tradebook
@@ -561,6 +578,30 @@ export function InvestHoldings() {
         </>
       )}
     </div>
+  )
+}
+
+function ShariahListCard() {
+  const l = useIndexLists().data
+  if (!l) return null
+  const s = l.shariah
+  const old = s ? Date.now() - parseISO(s.asOf).getTime() > 45 * 86400000 : true
+  return (
+    <Card className="mt-4 flex items-center gap-3 px-4 py-3.5">
+      <Glyph icon="☪️" color="#10B981" />
+      <button className="press min-w-0 flex-1 text-left" onClick={() => openInvestSheet({ kind: 'shariah-list' })}>
+        <p className="text-[15px] font-semibold">Shariah screening · TASIS</p>
+        <p className="truncate text-[13px] text-ink-3">
+          {s ? `Nifty500 Shariah list of ${shortDate(s.asOf)} · ${s.members} stocks` : 'Add the Nifty500 Shariah list'}
+          {l.pricesOn && ` · prices of ${shortDate(l.pricesOn)}`}
+        </p>
+      </button>
+      {old && (
+        <Button size="sm" variant="secondary" onClick={() => openInvestSheet({ kind: 'shariah-list' })}>
+          {s ? 'Update' : 'Add'}
+        </Button>
+      )}
+    </Card>
   )
 }
 

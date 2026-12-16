@@ -1,6 +1,6 @@
 # Invest module plan
 
-Status: planned 2026-12-16, nothing built yet.
+Status: phases 0 to 3 built 2026-12-16.
 
 ## Goal
 
@@ -191,13 +191,33 @@ Then the **two-source rule:** if a TASIS ratio lands within 2 points of its limi
 - Agents: `list_holdings` (read), `watch_stock` (write); `invest_overview` carries holdings totals.
 - Not yet: CAS PDF import (password-protected PDFs need a pure-Go parser; revisit with Phase 3), and linking a buy to a Money transfer.
 
-### Phase 3 · Prices and Shariah screening
+### Phase 3 · Prices and Shariah screening (built 2026-12-16)
 
-- Jobs: `invest-prices` (weekdays at 19:00 IST: bhavcopy, NAVs, gold and silver), `invest-shariah-list` (monthly), `invest-filings` (daily, creates tasks).
-- `invest_fundamentals` (versioned, with evidence), `invest_screens` (TASIS and AAOIFI, ratios, pass/fail, the fundamentals version used), `invest_index_members` (dated).
-- Push alerts when a holding leaves the list, fails a screen, or the methods disagree.
-- Indicators in Go: 50- and 200-day averages, RSI(14), 52-week range, drawdown, volatility.
-- Purification: dividends × non-permissible income share. "Interest given away" is widened into "Given away (interest and purification)".
+- **One job, `invest-market`** (weekdays, `CRON_TZ=Asia/Kolkata 30 19 * * 1-5`), instead of three:
+  - IBJA gold and silver (999, without GST): used when newer than a rate typed in.
+  - AMFI NAVs for funds someone holds or watches.
+  - The Nifty 500 list (weekly).
+  - NSE's daily file for every share and ETF (series EQ, BE, BZ, SM, ST); BSE's when NSE fails.
+  - Then the Shariah check, with push alerts.
+- **Sources checked 2026-12-16:** NSE, BSE, AMFI, IBJA and the Nifty 500 CSV all answer a plain `Kosh/1.0` user agent. Not yet checked from the CraftIt server: the first run there will show.
+- **History:** missing days are filled in newest first, about 115 a run, back 400 days. Prices for the whole market for 400 days take about 35 MB. Older prices are kept (three years) only for held or watched stocks.
+- **The Nifty500 Shariah list has no public CSV.** niftyindices.com has none, and NSE's index API needs a browser session. It comes from an agent (`submit_index_list`) or an upload of NSE's index-page CSV. A Nifty 500 stock not on the list was screened out by TASIS, unless the Nifty 500 changed after the list's date (then "doubtful").
+- **Screening (`invest_screen.go`):**
+  - TASIS from Nifty's methodology: debt ≤ 25% of total assets; interest income ≤ 2.5% of total income; receivables plus cash ≤ 90% of total assets; annual consolidated figures.
+  - AAOIFI: debt and cash plus interest-bearing investments each < 30% of market value (shares × average price over what Kosh has, up to 3 years); income that isn't permissible < 5%.
+  - Verdicts are halal, not halal, doubtful or unknown, with the reason in words. Disagreements between the figures, the list and AAOIFI are shown.
+  - The purification ratio is shown per stock.
+- **Submissions are per person** (agents can't change someone else's verdicts), versioned, never overwritten, and checked before saving:
+  - every figure needs a link and a location;
+  - the figures must add up;
+  - units are checked against market value;
+  - a 3× jump needs a note.
+- **Indicators in Go:** 50- and 200-day averages, RSI(14), 52-week range, distance from the high, volatility, one-year return.
+- **Agent tools:** `get_stock` (with `needs`: what would make the verdict surer), `submit_fundamentals`, `submit_business_review`, `submit_index_list`. `list_holdings` now carries verdicts.
+- **Screens:** a verdict badge on holdings and watched stocks; a stock panel (verdict, ratios, price chart, indicators) in a holding's sheet and for watched stocks; a Shariah list card with upload.
+- **Moved on:**
+  - Dividends and the "to purify" amount: Phase 5, with the stock page.
+  - `invest-filings` (results create research tasks): Phase 4, with tasks.
 
 ### Phase 4 · Research system
 

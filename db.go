@@ -674,6 +674,102 @@ var migrations = []string{
 		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
 		PRIMARY KEY (user_id, asset_id)
 	);`,
+
+	// Invest, part three: market data and Shariah screening
+	// (invest_market.go, invest_screen.go). Prices, rates, listings and the
+	// lists Kosh fetches itself are public and shared; figures, business
+	// reviews and lists an agent or person submits belong to that person.
+	// Prices are in hundredths of a paisa, so fund NAVs keep four decimals.
+	`CREATE TABLE invest_prices (
+		isin TEXT NOT NULL,
+		on_date TEXT NOT NULL,
+		price INTEGER NOT NULL,
+		volume INTEGER,
+		PRIMARY KEY (isin, on_date)
+	) WITHOUT ROWID;
+
+	CREATE TABLE invest_price_days (
+		market TEXT NOT NULL,
+		on_date TEXT NOT NULL,
+		source TEXT NOT NULL,
+		rows INTEGER NOT NULL,
+		fetched_at TEXT NOT NULL,
+		PRIMARY KEY (market, on_date)
+	);
+
+	CREATE TABLE invest_listings (
+		isin TEXT PRIMARY KEY,
+		symbol TEXT NOT NULL,
+		name TEXT NOT NULL DEFAULT '',
+		series TEXT NOT NULL DEFAULT '',
+		exchange TEXT NOT NULL,
+		last_on TEXT NOT NULL
+	);
+	CREATE INDEX invest_listings_symbol ON invest_listings(symbol);
+
+	CREATE TABLE invest_market_rates (
+		metal TEXT NOT NULL,
+		on_date TEXT NOT NULL,
+		per_gram INTEGER NOT NULL,
+		source TEXT NOT NULL,
+		PRIMARY KEY (metal, on_date)
+	);
+
+	CREATE TABLE invest_index_lists (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+		index_name TEXT NOT NULL,
+		as_of TEXT NOT NULL,
+		source TEXT NOT NULL DEFAULT '',
+		added_by TEXT NOT NULL DEFAULT '',
+		members INTEGER NOT NULL,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_index_lists_name ON invest_index_lists(index_name, as_of);
+
+	CREATE TABLE invest_index_members (
+		list_id INTEGER NOT NULL REFERENCES invest_index_lists(id) ON DELETE CASCADE,
+		isin TEXT NOT NULL,
+		symbol TEXT NOT NULL DEFAULT '',
+		industry TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (list_id, isin)
+	) WITHOUT ROWID;
+
+	CREATE TABLE invest_fundamentals (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		period_end TEXT NOT NULL,
+		basis TEXT NOT NULL,
+		figures TEXT NOT NULL,
+		submitted_by TEXT NOT NULL DEFAULT '',
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_fundamentals_asset ON invest_fundamentals(user_id, asset_id, period_end);
+
+	CREATE TABLE invest_business (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		verdict TEXT NOT NULL,
+		summary TEXT NOT NULL,
+		segments TEXT NOT NULL DEFAULT '[]',
+		sources TEXT NOT NULL DEFAULT '[]',
+		submitted_by TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_business_asset ON invest_business(user_id, asset_id);
+
+	CREATE TABLE invest_screens (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		verdict TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		since TEXT NOT NULL,
+		checked_at TEXT NOT NULL,
+		PRIMARY KEY (user_id, asset_id)
+	);`,
 }
 
 func migrate(db *sql.DB) error {

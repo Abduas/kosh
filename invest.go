@@ -274,6 +274,32 @@ func (a *api) latestRates(ctx context.Context, uid int64) (map[string]metalRate,
 		}
 		out[x.Metal] = x
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	// IBJA's rate from the invest-market job, when it's newer than theirs.
+	rows, err = a.db.QueryContext(ctx, `SELECT metal, per_gram, on_date, source FROM invest_market_rates r
+		WHERE on_date = (SELECT MAX(on_date) FROM invest_market_rates WHERE metal = r.metal)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x metalRate
+		if err := rows.Scan(&x.Metal, &x.PerGram, &x.OnDate, &x.Source); err != nil {
+			return nil, err
+		}
+		if own, ok := out[x.Metal]; ok && own.OnDate >= x.OnDate {
+			continue
+		}
+		x.Source = "IBJA, 999 without GST"
+		if d, err := time.Parse(dateLayout, x.OnDate); err == nil {
+			x.DaysOld = int64(today.Sub(d).Hours() / 24)
+		}
+		out[x.Metal] = x
+	}
 	return out, rows.Err()
 }
 
