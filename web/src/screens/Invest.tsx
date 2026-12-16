@@ -1,12 +1,14 @@
-import { ChevronRight, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react'
+import { ChevronRight, Plus, RefreshCw, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
+import { toast } from 'sonner'
+import { UnwatchButton } from '../components/InvestForms'
 import { BigAmount } from '../components/Money'
 import { Button, Card, EmptyState, Glyph, IconButton, ProgressBar, SectionTitle, Skeleton, cn } from '../components/ui'
 import { money, shortDate } from '../lib/format'
-import { daysWords, grams, metalIcon, purityLabel, useInvest, type Invest, type Metal } from '../lib/invest'
+import { assetKinds, assetLabel, daysWords, grams, metalIcon, purityLabel, units, useHoldings, useInvest, type Invest, type Metal } from '../lib/invest'
 import { haptic } from '../lib/look'
-import { navigate } from '../lib/router'
+import { clearParam, navigate, useLocation } from '../lib/router'
 import { openInvestSheet } from '../lib/store'
 import { SpaceSwitch } from './Garage'
 
@@ -135,6 +137,22 @@ export function InvestHome() {
 
           <div className="mt-4 grid grid-cols-2 gap-2.5">
             <Tile
+              icon="📊"
+              color="#3B82F6"
+              title="Shares & funds"
+              value={inv.holdings.count ? money(inv.holdings.value) : 'None yet'}
+              sub={inv.holdings.count ? `${inv.holdings.count} ${inv.holdings.count === 1 ? 'holding' : 'holdings'}` : 'Sync Zerodha or add'}
+              to="/invest/holdings"
+            />
+            <Tile
+              icon="🎯"
+              color="#7C5CFF"
+              title="Goals"
+              value={goalsMonthly(inv) ? money(goalsMonthly(inv)) : `${inv.goals.filter((g) => !g.archived).length || 'No'} goals`}
+              sub={goalsMonthly(inv) ? 'a month to stay on track' : 'Hajj, a bike, a home'}
+              to="/invest/goals"
+            />
+            <Tile
               icon="🌙"
               color="#059669"
               title="Zakat"
@@ -161,6 +179,10 @@ export function InvestHome() {
       )}
     </div>
   )
+}
+
+function goalsMonthly(inv: Invest): number {
+  return inv.goals.filter((g) => !g.archived).reduce((s, g) => s + (g.monthly ?? 0), 0)
 }
 
 function metalTotal(inv: Invest): number | null {
@@ -432,5 +454,152 @@ export function InvestZakat() {
         </>
       )}
     </div>
+  )
+}
+
+// ---- Shares and funds ----
+
+export function InvestHoldings() {
+  const q = useHoldings()
+  const h = q.data
+  const { search } = useLocation()
+
+  // Back from Zerodha's login.
+  const kite = search.get('kite')
+  useEffect(() => {
+    if (!kite) return
+    const n = Number(search.get('n') ?? 0)
+    if (kite === 'ok') toast.success(`Synced with Zerodha: ${n} ${n === 1 ? 'holding' : 'holdings'}`)
+    else if (kite === 'error') toast.error(search.get('msg') || 'Couldn’t sync with Zerodha')
+    else if (kite === 'setup') toast('Connect Zerodha first: the steps are below')
+    for (const p of ['kite', 'n', 'msg']) clearParam(p)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kite])
+
+  const gain = h ? h.totals.value - h.totals.cost : 0
+  const sync = () => {
+    haptic(8)
+    // A full page visit: Zerodha's login, then back here.
+    location.href = '/api/invest/kite/start'
+  }
+
+  return (
+    <div>
+      <Header />
+      {!h ? (
+        <Loading />
+      ) : (
+        <>
+          <Hero
+            label="Shares & funds"
+            value={<BigAmount value={h.totals.value} />}
+            sub={
+              h.totals.count ? (
+                <>
+                  <span className={gain >= 0 ? 'text-pos' : 'text-neg'}>{money(gain, { sign: true })}</span> on {money(h.totals.cost)} put in
+                  {h.totals.unpriced > 0 && ` · ${h.totals.unpriced} at cost until prices come in`}
+                </>
+              ) : undefined
+            }
+          />
+
+          <ZerodhaCard z={h.zerodha} onSync={sync} />
+
+          {h.holdings.length === 0 ? (
+            <Card className="mt-4">
+              <EmptyState
+                icon={<span className="text-[28px]">📊</span>}
+                title="What do you hold?"
+                body="Sync with Zerodha to bring in your shares and Coin funds, or add what you hold elsewhere."
+                action={<Button onClick={() => openInvestSheet({ kind: 'trade' })}>Add by hand</Button>}
+              />
+            </Card>
+          ) : (
+            <>
+              <SectionTitle title="Holdings" />
+              <Rows>
+                {h.holdings.map((x) => {
+                  const g = x.value != null ? x.value - x.cost : null
+                  return (
+                    <Row
+                      key={`${x.broker}-${x.id}`}
+                      left={assetLabel(x)}
+                      sub={`${units(x.qty)} ${x.kind === 'fund' ? 'units' : x.qty === 1 ? 'share' : 'shares'} · ${x.broker === 'zerodha' ? 'Zerodha' : assetKinds[x.kind]}`}
+                      right={money(x.value ?? x.cost)}
+                      rightSub={g != null ? <span className={g >= 0 ? 'text-pos' : 'text-neg'}>{money(g, { sign: true })}</span> : 'at cost'}
+                      onClick={() => openInvestSheet({ kind: 'holding', holding: x })}
+                    />
+                  )
+                })}
+              </Rows>
+              <AddRow label="Add shares or a fund" onClick={() => openInvestSheet({ kind: 'trade' })} />
+            </>
+          )}
+
+          <SectionTitle title="Watching" />
+          {h.watch.length === 0 ? (
+            <Card className="px-4 py-3.5 text-[14px] text-ink-2">Stocks and funds you’re thinking of buying. Your AI agent can research them for you.</Card>
+          ) : (
+            <Rows>
+              {h.watch.map((w) => (
+                <div key={w.id} className="flex items-center gap-3 px-4 py-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-medium">{assetLabel(w)}</span>
+                    <span className="block truncate text-[12px] text-ink-3">{w.note || assetKinds[w.kind]}</span>
+                  </span>
+                  <UnwatchButton assetId={w.id} />
+                </div>
+              ))}
+            </Rows>
+          )}
+          <AddRow label="Watch a stock or fund" onClick={() => openInvestSheet({ kind: 'watch' })} />
+          <div className="mt-2 flex justify-center">
+            <button onClick={() => openInvestSheet({ kind: 'tradebook' })} className="press text-[13px] font-medium text-ink-3 underline-offset-2 hover:underline">
+              Import a Zerodha tradebook
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ZerodhaCard({ z, onSync }: { z: { configured: boolean; sync: { syncedAt: string; holdings: number; note: string } | null }; onSync: () => void }) {
+  if (!z.configured) {
+    return (
+      <Card className="px-4 py-3.5">
+        <div className="flex items-center gap-3">
+          <Glyph icon="🪁" color="#387ED1" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[15px] font-semibold">Connect Zerodha</p>
+            <p className="text-[13px] text-ink-3">Read-only: Kosh reads holdings and never places orders.</p>
+          </div>
+        </div>
+        <ol className="mt-3 list-decimal space-y-1 pl-5 text-[13px] leading-relaxed text-ink-2">
+          <li>At developers.kite.trade, create a Personal app (free).</li>
+          <li>
+            Set its redirect URL to <span className="break-all font-mono text-[12px]">{location.origin}/api/invest/kite/callback</span>
+          </li>
+          <li>In CraftIt, set KITE_API_KEY and KITE_API_SECRET for Kosh, then come back here.</li>
+        </ol>
+      </Card>
+    )
+  }
+  const when = z.sync ? new Date(z.sync.syncedAt) : null
+  const age = when ? Math.floor((Date.now() - when.getTime()) / 86400000) : null
+  return (
+    <Card className="flex items-center gap-3 px-4 py-3.5">
+      <Glyph icon="🪁" color="#387ED1" />
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] font-semibold">Zerodha</p>
+        <p className="truncate text-[13px] text-ink-3">
+          {when ? `Synced ${age === 0 ? 'today' : age === 1 ? 'yesterday' : `${age} days ago`} · ${z.sync!.holdings} holdings` : 'Not synced yet'}
+          {z.sync?.note && ` · ${z.sync.note}`}
+        </p>
+      </div>
+      <Button size="sm" variant={when && age === 0 ? 'secondary' : 'primary'} icon={<RefreshCw className="size-4" />} onClick={onSync}>
+        Sync
+      </Button>
+    </Card>
   )
 }

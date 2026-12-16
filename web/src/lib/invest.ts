@@ -69,12 +69,70 @@ export type Invest = {
   goals: InvestGoal[]
   metals: InvestMetal[]
   rates: { gold: MetalRate | null; silver: MetalRate | null }
+  holdings: HoldingTotals
   zakat: Zakat
 }
+
+// ---- Shares and funds ----
+
+export type AssetKind = 'stock' | 'etf' | 'fund'
+
+export type Asset = { id: number; isin: string | null; symbol: string; exchange: string; name: string; kind: AssetKind }
+
+export type Holding = Asset & { broker: 'own' | 'zerodha'; qty: number; cost: number; value: number | null; pricedOn: string | null }
+
+export type HoldingTotals = { count: number; cost: number; value: number; unpriced: number }
+
+export type Holdings = {
+  holdings: Holding[]
+  totals: HoldingTotals
+  zerodha: { configured: boolean; sync: { syncedAt: string; holdings: number; note: string } | null }
+  watch: (Asset & { note: string; addedAt: string })[]
+}
+
+export type Trade = { id: number; asset: Asset; broker: string; side: 'buy' | 'sell'; qty: number; amount: number; charges: number; tradedOn: string; source: string; note: string }
+
+export type TradebookResult = { added: number; duplicates: number; ignored: number; problems: string[] }
+
+export function useHoldings(enabled = true) {
+  return useQuery({ queryKey: ['invest', 'holdings'], queryFn: () => api<Holdings>('GET', '/api/invest/holdings'), enabled })
+}
+
+export function useTrades(assetId: number) {
+  return useQuery({ queryKey: ['invest', 'trades', assetId], queryFn: () => api<Trade[]>('GET', `/api/invest/trades?asset=${assetId}`) })
+}
+
+export function useAddTrade() {
+  return useMutation({ mutationFn: (body: Record<string, unknown>) => api<{ id: number; assetId: number }>('POST', '/api/invest/trades', body), onSuccess: refresh })
+}
+
+export function useDeleteTrade() {
+  return useMutation({ mutationFn: (id: number) => api('DELETE', `/api/invest/trades/${id}`), onSuccess: refresh })
+}
+
+export function useImportTradebook() {
+  return useMutation({ mutationFn: (csv: string) => api<TradebookResult>('POST', '/api/invest/tradebook', { csv }), onSuccess: refresh })
+}
+
+export function useWatch() {
+  return useMutation({ mutationFn: (body: Record<string, unknown>) => api('POST', '/api/invest/watch', body), onSuccess: refresh })
+}
+
+export function useUnwatch() {
+  return useMutation({ mutationFn: (assetId: number) => api('DELETE', `/api/invest/watch/${assetId}`), onSuccess: refresh })
+}
+
+export const assetKinds: Record<AssetKind, string> = { stock: 'Stock', etf: 'ETF', fund: 'Mutual fund' }
+
+export const assetLabel = (a: Pick<Asset, 'symbol' | 'name'>) => a.symbol || a.name
+
+export const units = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 })
 
 export function useInvest(enabled = true) {
   return useQuery({ queryKey: ['invest'], queryFn: () => api<Invest>('GET', '/api/invest'), enabled })
 }
+
+const refresh = () => queryClient.invalidateQueries({ queryKey: ['invest'] })
 
 function setInvest(data: Invest) {
   queryClient.setQueryData(['invest'], data)
@@ -88,7 +146,6 @@ export function useSaveRate() {
   return useMutation({ mutationFn: (body: { metal: Metal; perGram: number; source?: string }) => api<Invest>('PUT', '/api/invest/rates', body), onSuccess: setInvest })
 }
 
-const refresh = () => queryClient.invalidateQueries({ queryKey: ['invest'] })
 
 export function useSaveMetal() {
   return useMutation({

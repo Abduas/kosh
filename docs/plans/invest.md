@@ -178,11 +178,18 @@ Then the **two-source rule:** if a TASIS ratio lands within 2 points of its limi
   - Each line shows its source. Push reminders go out 30 and 7 days before the date. Payment is recorded as an expense in a "Zakat" category.
 - Tables: `invest_plans`, `invest_goals`, `invest_gold`, `invest_zakat_years`.
 
-### Phase 2 · Holdings
+### Phase 2 · Holdings (built 2026-12-16)
 
-- `invest_assets`, `invest_trades` (holdings derived; optional link to Money), `invest_watch`.
-- **Zerodha:** the owner creates a Kite Connect Personal app; `KITE_API_KEY` and `KITE_API_SECRET` are set in CraftIt. "Sync with Zerodha" goes through Kite's login and reads holdings only, then reconciles. Kosh calls holdings endpoints only; order endpoints are never called.
-- Console tradebook CSV import for history. CAS PDF import on the phone for anything outside Zerodha.
+- Tables: `invest_assets` (one row per instrument, shared, keyed by ISIN, else exchange and symbol, else name), `invest_trades` (quantities in thousandths of a unit, amounts in paise), `invest_broker_holdings` (what a synced broker holds), `invest_broker_syncs` and `invest_watch`.
+- What's held: for a broker that has been synced, its own snapshot wins and its trades are history. Everything else is worked out from trades at average cost. A price seen in a sync also values the same asset held elsewhere.
+- **Zerodha** (`invest_holdings.go`): the owner makes a Kite Connect Personal app with redirect URL `https://<kosh>/api/invest/kite/callback` and sets `KITE_API_KEY` and `KITE_API_SECRET` in CraftIt.
+  - "Sync" visits `/api/invest/kite/start`, which needs the Kosh session and sets a single-use state cookie, then goes to Kite's login with `redirect_params=state=…`.
+  - The callback checks the session and state, swaps the request token (SHA-256 checksum), and reads `/portfolio/holdings` (quantity + T1) and `/mf/holdings`. It replaces the snapshot, then logs the Kite session out. No Zerodha token is stored, and no order endpoint is called.
+- Console tradebook CSV import: equity and mutual fund rows, F&O and the rest skipped, de-duplicated by trade id.
+- Manual buys and sells for anything outside Zerodha (selling more than held is refused). A watchlist.
+- Zakat counts shares and funds at market value. Ones without a price count at cost, with a note. The "zakatable share" method falls back to full value until Phase 3 brings company figures.
+- Agents: `list_holdings` (read), `watch_stock` (write); `invest_overview` carries holdings totals.
+- Not yet: CAS PDF import (password-protected PDFs need a pure-Go parser; revisit with Phase 3), and linking a buy to a Money transfer.
 
 ### Phase 3 · Prices and Shariah screening
 

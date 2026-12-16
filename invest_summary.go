@@ -64,6 +64,7 @@ type investSummary struct {
 	Goals     []investGoal   `json:"goals"`
 	Metals    []investMetal  `json:"metals"`
 	Rates     map[string]any `json:"rates"`
+	Holdings  holdingTotals  `json:"holdings"`
 	Zakat     zakatSummary   `json:"zakat"`
 }
 
@@ -159,15 +160,21 @@ func (a *api) investSummary(ctx context.Context, uid int64) (investSummary, erro
 		}
 	}
 
-	out.Zakat, err = a.zakat(ctx, uid, plan, accounts, out.Metals, rates)
+	holdings, err := a.loadHoldings(ctx, uid)
+	if err != nil {
+		return out, err
+	}
+	out.Holdings = totalHoldings(holdings)
+
+	out.Zakat, err = a.zakat(ctx, uid, plan, accounts, out.Metals, rates, holdings)
 	return out, err
 }
 
 // zakat works out what's owed from their records: cash and bank balances,
 // money lent that's coming back, gold and silver, less what they owe now.
-func (a *api) zakat(ctx context.Context, uid int64, plan investPlan, accounts []account, metals []investMetal, rates map[string]metalRate) (zakatSummary, error) {
+func (a *api) zakat(ctx context.Context, uid int64, plan investPlan, accounts []account, metals []investMetal, rates map[string]metalRate, holdings []holding) (zakatSummary, error) {
 	z := zakatSummary{NisabBasis: plan.Nisab, RateMissing: []string{}, Lines: []zakatLine{}, Paid: []zakatPaid{},
-		Note: "By your records in Kosh. Shares and funds join once holdings are added; investment accounts count at their balance. Not a fatwa: ask a scholar you trust when unsure."}
+		Note: "By your records in Kosh: accounts at their balance, shares and funds at market value. Not a fatwa: ask a scholar you trust when unsure."}
 	if plan.ZakatOn != nil {
 		z.DueOn = plan.ZakatOn
 		if d, err := time.Parse(dateLayout, *plan.ZakatOn); err == nil {
@@ -244,6 +251,18 @@ func (a *api) zakat(ctx context.Context, uid int64, plan investPlan, accounts []
 			note += "; add today's rate to value it"
 		}
 		add(zakatLine{Label: label, Amount: value, Kind: "asset", Note: note})
+	}
+
+	if len(holdings) > 0 {
+		t := totalHoldings(holdings)
+		note := "At market value"
+		if plan.StockZakat == "zakatable" {
+			note = "At full market value for now: the zakatable share needs each company's figures, which come with screening"
+		}
+		if t.Unpriced > 0 {
+			note += fmt.Sprintf("; %d without a price yet, counted at what you paid", t.Unpriced)
+		}
+		add(zakatLine{Label: "Shares and funds", Amount: t.Value, Kind: "asset", Note: note})
 	}
 
 	z.Net = z.Assets - z.Debts
@@ -432,7 +451,7 @@ func formatRupees(paise int64) string {
 
 // ---- Routes ----
 
-var investRoutes = []koshRoute{
+var investRoutes = append([]koshRoute{
 	{"GET /api/invest", func(a *api) authedHandler { return a.getInvest }},
 	{"PUT /api/invest/plan", func(a *api) authedHandler { return a.saveInvestPlan }},
 	{"PUT /api/invest/rates", func(a *api) authedHandler { return a.saveMetalRate }},
@@ -443,4 +462,4 @@ var investRoutes = []koshRoute{
 	{"PATCH /api/invest/goals/{id}", func(a *api) authedHandler { return a.updateGoal }},
 	{"DELETE /api/invest/goals/{id}", func(a *api) authedHandler { return a.deleteGoal }},
 	{"POST /api/invest/zakat/pay", func(a *api) authedHandler { return a.payZakat }},
-}
+}, holdingRoutes...)

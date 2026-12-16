@@ -153,10 +153,13 @@ func newServer(db *sql.DB) http.Handler {
 		mux.HandleFunc(r.pattern, a.authed(r.h(a)))
 	}
 
-	// Invest: the money plan, goals, gold and silver, zakat.
+	// Invest: the money plan, goals, gold and silver, zakat, holdings.
 	for _, r := range investRoutes {
 		mux.HandleFunc(r.pattern, a.authed(r.h(a)))
 	}
+	// The Zerodha login is page navigation, checked by session and state.
+	mux.HandleFunc("GET /api/invest/kite/start", a.startKite)
+	mux.HandleFunc("GET /api/invest/kite/callback", a.kiteCallback)
 
 	// Reminders: Web Push to phones, and a calendar feed (no session: the
 	// calendar app has only the link).

@@ -1,9 +1,33 @@
-import { Minus, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { FileUp, Minus, Plus, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '../lib/api'
-import { localNow, money } from '../lib/format'
-import { purities, useDeleteInvest, useInvest, usePayZakat, useSaveGoal, useSaveMetal, useSavePlan, useSaveRate, type InvestBucket, type InvestGoal, type InvestMetal, type Metal } from '../lib/invest'
+import { localNow, money, shortDate, ymd } from '../lib/format'
+import {
+  assetKinds,
+  assetLabel,
+  purities,
+  units,
+  useAddTrade,
+  useDeleteInvest,
+  useDeleteTrade,
+  useImportTradebook,
+  useInvest,
+  usePayZakat,
+  useSaveGoal,
+  useSaveMetal,
+  useSavePlan,
+  useSaveRate,
+  useTrades,
+  useUnwatch,
+  useWatch,
+  type AssetKind,
+  type Holding,
+  type InvestBucket,
+  type InvestGoal,
+  type InvestMetal,
+  type Metal,
+} from '../lib/invest'
 import { haptic } from '../lib/look'
 import { useData } from '../lib/queries'
 import { closeInvestSheet, investSheet, openInvestSheet, type InvestSheet } from '../lib/store'
@@ -25,6 +49,10 @@ export function InvestSheets() {
     plan: 'Your plan',
     'zakat-settings': 'Zakat settings',
     'pay-zakat': 'Record zakat given',
+    trade: s?.kind === 'trade' && s.preset?.side === 'sell' ? `Sold ${s.preset.symbol || s.preset.name || ''}` : 'Shares or a fund',
+    holding: s?.kind === 'holding' ? assetLabel(s.holding) : '',
+    tradebook: 'Zerodha tradebook',
+    watch: 'Watch a stock or fund',
   }
   return (
     <Sheet open={!!sheet} onOpenChange={(o) => !o && closeInvestSheet()} title={s ? titles[s.kind] : ''}>
@@ -35,6 +63,10 @@ export function InvestSheets() {
       {s?.kind === 'plan' && <PlanForm key={key} />}
       {s?.kind === 'zakat-settings' && <ZakatSettingsForm key={key} />}
       {s?.kind === 'pay-zakat' && <PayZakatForm key={key} amount={s.amount} />}
+      {s?.kind === 'trade' && <TradeForm key={key} preset={s.preset} />}
+      {s?.kind === 'holding' && <HoldingDetail key={key} holding={s.holding} />}
+      {s?.kind === 'tradebook' && <TradebookForm key={key} />}
+      {s?.kind === 'watch' && <WatchForm key={key} />}
     </Sheet>
   )
 }
@@ -51,6 +83,9 @@ function AddMenu() {
   )
   return (
     <div className="grid gap-2">
+      {item('📊', '#3B82F6', 'Shares or a fund', 'Held outside Zerodha, or from before', { kind: 'trade' })}
+      {item('🧾', '#6366F1', 'Zerodha tradebook', 'Your past trades, from Console', { kind: 'tradebook' })}
+      {item('👀', '#0EA5E9', 'Watch a stock', 'Something you’re thinking of buying', { kind: 'watch' })}
       {item('🪙', '#EAB308', 'Gold', 'Jewellery, coins or bars you own', { kind: 'metal', metal: 'gold' })}
       {item('🥈', '#94A3B8', 'Silver', 'Silver you own', { kind: 'metal', metal: 'silver' })}
       {item('🎯', '#7C5CFF', 'Goal', 'Hajj, a bike, a home: Kosh works out each month', { kind: 'goal' })}
@@ -480,5 +515,227 @@ function PayZakatForm({ amount: suggested }: { amount: number }) {
         Record
       </Button>
     </div>
+  )
+}
+
+// ---- Shares and funds ----
+
+function AssetFields({ symbol, setSymbol, name, setName, kind, setKind }: { symbol: string; setSymbol: (v: string) => void; name: string; setName: (v: string) => void; kind: AssetKind; setKind: (k: AssetKind) => void }) {
+  return (
+    <>
+      <Segmented
+        id="asset-kind"
+        value={kind}
+        onChange={setKind}
+        options={(Object.keys(assetKinds) as AssetKind[]).map((k) => ({ value: k, label: assetKinds[k] }))}
+      />
+      {kind !== 'fund' && (
+        <Field label="Symbol" hint="As on NSE, like TCS or NIFTYBEES">
+          <TextInput value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase().replace(/\s/g, ''))} placeholder="TCS" maxLength={30} autoCapitalize="characters" />
+        </Field>
+      )}
+      <Field label={kind === 'fund' ? 'Fund name' : 'Company name'}>
+        <TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === 'fund' ? 'Tata Ethical Fund, Direct Growth' : 'Optional'} maxLength={120} />
+      </Field>
+    </>
+  )
+}
+
+function TradeForm({ preset }: { preset?: { symbol?: string; name?: string; isin?: string; kind?: string; side?: 'buy' | 'sell' } }) {
+  const [kind, setKind] = useState<AssetKind>((preset?.kind as AssetKind) ?? 'stock')
+  const [symbol, setSymbol] = useState(preset?.symbol ?? '')
+  const [name, setName] = useState(preset?.name ?? '')
+  const side = preset?.side ?? 'buy'
+  const [qtyText, setQty] = useState('')
+  const [amount, setAmount] = useState(0)
+  const [on, setOn] = useState(ymd(new Date()))
+  const [note, setNote] = useState('')
+  const add = useAddTrade()
+  const qty = Number(qtyText.replace(',', '.'))
+  const fixed = !!preset?.symbol || !!preset?.isin
+
+  const submit = () => {
+    if (!symbol && !name) return toast.error(kind === 'fund' ? 'Which fund?' : 'Which stock?')
+    if (!(qty > 0)) return toast.error('How many units?')
+    if (!(amount > 0)) return toast.error(side === 'sell' ? 'What did you get for it?' : 'What did it cost?')
+    add.mutate(
+      { symbol: kind === 'fund' ? '' : symbol, name, isin: preset?.isin ?? '', kind, side, qty, amount, tradedOn: on, note },
+      {
+        onSuccess: () => {
+          haptic(12)
+          toast.success(side === 'sell' ? 'Sale noted' : 'Added to your holdings')
+          closeInvestSheet()
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {!fixed && <AssetFields symbol={symbol} setSymbol={setSymbol} name={name} setName={setName} kind={kind} setKind={setKind} />}
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Units">
+          <TextInput inputMode="decimal" value={qtyText} onChange={(e) => setQty(e.target.value)} placeholder="0" />
+        </Field>
+        <Field label={side === 'sell' ? 'Sold for, in all' : 'Cost, in all'} hint={qty > 0 && amount > 0 ? `${money(Math.round(amount / qty))} each` : undefined}>
+          <MoneyInput value={amount} onChange={setAmount} />
+        </Field>
+      </div>
+      <Field label={side === 'sell' ? 'Sold on' : 'Bought on'}>
+        <DateInput value={on} onChange={setOn} />
+      </Field>
+      <Field label="Note">
+        <TextInput value={note} onChange={(e) => setNote(e.target.value)} placeholder="Broker, folio…" maxLength={280} />
+      </Field>
+      {side === 'buy' && <p className="px-1 text-[12px] text-ink-3">For what you hold in Zerodha, sync instead: it stays up to date by itself.</p>}
+      <Button size="lg" className="w-full" loading={add.isPending} onClick={submit}>
+        {side === 'sell' ? 'Note the sale' : 'Add'}
+      </Button>
+    </div>
+  )
+}
+
+function HoldingDetail({ holding: h }: { holding: Holding }) {
+  const trades = useTrades(h.id).data
+  const del = useDeleteTrade()
+  const gain = h.value != null ? h.value - h.cost : null
+  const stat = (label: string, value: string, tone?: string) => (
+    <div className="rounded-2xl bg-surface-2 px-3 py-2.5">
+      <p className="text-[12px] text-ink-3">{label}</p>
+      <p className={cn('text-[16px] font-semibold tnum', tone)}>{value}</p>
+    </div>
+  )
+  return (
+    <div className="space-y-4">
+      <p className="text-[14px] text-ink-2">
+        {[h.name && h.name !== h.symbol ? h.name : '', assetKinds[h.kind], h.isin ?? '', h.broker === 'zerodha' ? 'Zerodha' : 'Noted in Kosh'].filter(Boolean).join(' · ')}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        {stat('Units', units(h.qty))}
+        {stat('Cost', money(h.cost))}
+        {stat(h.pricedOn ? `Value · ${shortDate(h.pricedOn)}` : 'Value', h.value != null ? money(h.value) : 'No price yet')}
+        {stat('Gain', gain != null ? `${money(gain, { sign: true })} · ${h.cost ? Math.round((gain / h.cost) * 1000) / 10 : 0}%` : '—', gain == null ? undefined : gain >= 0 ? 'text-pos' : 'text-neg')}
+      </div>
+      {h.broker === 'zerodha' && <p className="px-1 text-[12px] text-ink-3">As Zerodha showed it at the last sync. Sync again to refresh.</p>}
+
+      {trades && trades.length > 0 && (
+        <div>
+          <p className="mb-2 px-1 text-[13px] font-medium text-ink-2">Trades</p>
+          <div className="overflow-hidden rounded-2xl bg-surface-2">
+            {trades.map((t, i) => (
+              <div key={t.id} className={cn('flex items-center gap-3 px-3.5 py-2.5', i > 0 && 'border-t border-line')}>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14px] font-medium">
+                    {t.side === 'buy' ? 'Bought' : 'Sold'} {units(t.qty)}
+                  </span>
+                  <span className="block text-[12px] text-ink-3">
+                    {shortDate(t.tradedOn)} · {t.source === 'tradebook' ? 'Tradebook' : t.broker === 'zerodha' ? 'Zerodha' : 'By hand'}
+                  </span>
+                </span>
+                <span className="text-[14px] font-semibold tnum">{money(t.amount)}</span>
+                {t.source === 'manual' && (
+                  <button aria-label="Delete this trade" onClick={() => del.mutate(t.id, { onSuccess: () => toast.success('Trade deleted') })} className="press grid size-8 place-items-center rounded-full text-ink-3">
+                    <Trash2 className="size-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {h.broker === 'own' && (
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="secondary" onClick={() => openInvestSheet({ kind: 'trade', preset: { symbol: h.symbol, name: h.name, isin: h.isin ?? undefined, kind: h.kind } })}>
+            Bought more
+          </Button>
+          <Button variant="secondary" onClick={() => openInvestSheet({ kind: 'trade', preset: { symbol: h.symbol, name: h.name, isin: h.isin ?? undefined, kind: h.kind, side: 'sell' } })}>
+            Sold some
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TradebookForm() {
+  const file = useRef<HTMLInputElement>(null)
+  const imp = useImportTradebook()
+  const pick = async (f: File | undefined) => {
+    if (!f) return
+    if (f.size > 4 << 20) return toast.error('That file is over 4 MB: download one year at a time')
+    imp.mutate(await f.text(), {
+      onSuccess: (r) => {
+        haptic(12)
+        const parts = [`${r.added} ${r.added === 1 ? 'trade' : 'trades'} added`]
+        if (r.duplicates) parts.push(`${r.duplicates} already here`)
+        if (r.ignored) parts.push(`${r.ignored} F&O or other skipped`)
+        toast.success(parts.join(', '), { description: r.problems[0] })
+        closeInvestSheet()
+      },
+      onError: (e) => toast.error(errorMessage(e)),
+    })
+  }
+  return (
+    <div className="space-y-4">
+      <ol className="list-decimal space-y-1.5 pl-5 text-[14px] leading-relaxed text-ink-2">
+        <li>Open console.zerodha.com → Reports → Tradebook.</li>
+        <li>Pick Equity (and Mutual funds, separately), a date range of up to a year, and download the CSV.</li>
+        <li>Choose the file here. Importing the same file twice adds nothing.</li>
+      </ol>
+      <p className="px-1 text-[12px] text-ink-3">Trades are your history. What you hold now comes from syncing with Zerodha, which also covers bonuses and splits that a tradebook misses.</p>
+      <input ref={file} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
+      <Button size="lg" className="w-full" loading={imp.isPending} icon={<FileUp className="size-5" />} onClick={() => file.current?.click()}>
+        Choose the CSV
+      </Button>
+    </div>
+  )
+}
+
+function WatchForm() {
+  const [kind, setKind] = useState<AssetKind>('stock')
+  const [symbol, setSymbol] = useState('')
+  const [name, setName] = useState('')
+  const [note, setNote] = useState('')
+  const watch = useWatch()
+  return (
+    <div className="space-y-4">
+      <AssetFields symbol={symbol} setSymbol={setSymbol} name={name} setName={setName} kind={kind} setKind={setKind} />
+      <Field label="Why">
+        <TextInput value={note} onChange={(e) => setNote(e.target.value)} placeholder="Low debt, steady growth…" maxLength={280} />
+      </Field>
+      <p className="px-1 text-[12px] text-ink-3">Your AI agent can research what you watch: ask it to check whether each one is halal by TASIS.</p>
+      <Button
+        size="lg"
+        className="w-full"
+        loading={watch.isPending}
+        onClick={() => {
+          if (!symbol && !name) return toast.error('Which one?')
+          watch.mutate(
+            { symbol: kind === 'fund' ? '' : symbol, name, kind, note },
+            {
+              onSuccess: () => {
+                haptic(12)
+                toast.success('Watching it')
+                closeInvestSheet()
+              },
+              onError: (e) => toast.error(errorMessage(e)),
+            },
+          )
+        }}
+      >
+        Watch
+      </Button>
+    </div>
+  )
+}
+
+export function UnwatchButton({ assetId }: { assetId: number }) {
+  const un = useUnwatch()
+  return (
+    <button aria-label="Stop watching" onClick={() => un.mutate(assetId, { onSuccess: () => toast.success('Taken off') })} className="press grid size-8 place-items-center rounded-full text-ink-3">
+      <Minus className="size-4" />
+    </button>
   )
 }

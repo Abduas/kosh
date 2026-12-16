@@ -613,6 +613,67 @@ var migrations = []string{
 		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 	);
 	CREATE INDEX invest_zakat_user ON invest_zakat(user_id);`,
+
+	// Invest, part two: shares and funds. An asset is one instrument, shared
+	// by everyone (no user data in it). Trades are what someone bought and
+	// sold; a broker sync keeps the broker's own view of what is held, which
+	// wins over trades for that broker.
+	`CREATE TABLE invest_assets (
+		id INTEGER PRIMARY KEY,
+		key TEXT NOT NULL UNIQUE,
+		isin TEXT,
+		symbol TEXT NOT NULL DEFAULT '',
+		exchange TEXT NOT NULL DEFAULT '',
+		name TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL DEFAULT 'stock',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+
+	CREATE TABLE invest_trades (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		broker TEXT NOT NULL DEFAULT 'own',
+		side TEXT NOT NULL,
+		qty_milli INTEGER NOT NULL,
+		amount INTEGER NOT NULL,
+		charges INTEGER NOT NULL DEFAULT 0,
+		traded_on TEXT NOT NULL,
+		source TEXT NOT NULL DEFAULT 'manual',
+		external_id TEXT,
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_trades_user ON invest_trades(user_id, asset_id);
+	CREATE UNIQUE INDEX invest_trades_external ON invest_trades(user_id, broker, external_id) WHERE external_id IS NOT NULL;
+
+	CREATE TABLE invest_broker_holdings (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		broker TEXT NOT NULL,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		qty_milli INTEGER NOT NULL,
+		cost INTEGER NOT NULL,
+		value INTEGER,
+		priced_on TEXT,
+		PRIMARY KEY (user_id, broker, asset_id)
+	);
+
+	CREATE TABLE invest_broker_syncs (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		broker TEXT NOT NULL,
+		synced_at TEXT NOT NULL,
+		holdings INTEGER NOT NULL DEFAULT 0,
+		note TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (user_id, broker)
+	);
+
+	CREATE TABLE invest_watch (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		PRIMARY KEY (user_id, asset_id)
+	);`,
 }
 
 func migrate(db *sql.DB) error {

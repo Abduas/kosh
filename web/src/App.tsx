@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { Briefcase, CalendarClock, Car, ChartPie, Coins, Contact, FileText, Globe, Goal, History, House, Moon, Plus, ReceiptText, Sprout, Users, Wallet, Target, Tag, Settings as SettingsIcon } from 'lucide-react'
+import { Briefcase, CalendarClock, Car, ChartCandlestick, ChartPie, Coins, Contact, FileText, Globe, History, House, Moon, Plus, ReceiptText, Sprout, Users, Wallet, Target, Tag, Settings as SettingsIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { Toaster } from 'sonner'
 import { Composer } from './components/Composer'
@@ -38,7 +38,7 @@ import { StatementScreen } from './screens/Statement'
 import { Due, Garage, Logs, Papers, VehicleDetail } from './screens/Garage'
 import { AgentsScreen } from './screens/Agents'
 import { Bills, ClientDetail, Clients, ItemDetail, ProjectDetail, Renewals, WorkHome } from './screens/Work'
-import { InvestGold, InvestGoals, InvestHome, InvestZakat } from './screens/Invest'
+import { InvestGold, InvestGoals, InvestHoldings, InvestHome, InvestZakat } from './screens/Invest'
 
 export function App() {
   const status = useQuery({
@@ -204,7 +204,7 @@ const workTabs: Tab[] = [
 
 const investTabs: Tab[] = [
   { to: '/invest', label: 'Plan', icon: Sprout },
-  { to: '/invest/goals', label: 'Goals', icon: Goal },
+  { to: '/invest/holdings', label: 'Holdings', icon: ChartCandlestick },
   { to: '/invest/gold', label: 'Gold', icon: Coins },
   { to: '/invest/zakat', label: 'Zakat', icon: Moon },
 ]
@@ -220,7 +220,7 @@ function isActive(to: string, path: string) {
   if (to === '/work') return path === '/work' || path.startsWith('/work/projects/')
   if (to === '/work/clients') return path === to || path.startsWith(to + '/')
   if (to === '/work/renewals') return path === to || path.startsWith('/work/items/')
-  if (to === '/invest') return path === '/invest'
+  if (to === '/invest') return path === '/invest' || path === '/invest/goals'
   return path === to || path.startsWith(to + '/')
 }
 
@@ -344,6 +344,7 @@ function Shell() {
   else if (path === '/work/bills') screen = <Bills />
   else if (path === '/invest') screen = <InvestHome />
   else if (path === '/invest/goals') screen = <InvestGoals />
+  else if (path === '/invest/holdings') screen = <InvestHoldings />
   else if (path === '/invest/gold') screen = <InvestGold />
   else if (path === '/invest/zakat') screen = <InvestZakat />
   else screen = finance ? <Home /> : vehicles ? <Garage /> : work ? <WorkHome /> : <InvestHome />

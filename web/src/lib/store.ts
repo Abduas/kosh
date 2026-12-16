@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { DocType, ItemKind, LogKind, ServiceRule, Transaction, TxKind, Vehicle, VehicleDoc, VehicleLog, WorkBill, WorkClient, WorkItem, WorkLogin, WorkPlan, WorkProject } from './api'
-import type { InvestGoal, InvestMetal, Metal } from './invest'
+import type { Holding, InvestGoal, InvestMetal, Metal } from './invest'
 import type { UpiTarget } from './upi'
 
 /** A minimal global store for UI state shared across screens. */
@@ -158,6 +158,10 @@ export type InvestSheet =
   | { kind: 'plan' }
   | { kind: 'zakat-settings' }
   | { kind: 'pay-zakat'; amount: number }
+  | { kind: 'trade'; preset?: { symbol?: string; name?: string; isin?: string; kind?: string; side?: 'buy' | 'sell' } }
+  | { kind: 'holding'; holding: Holding }
+  | { kind: 'tradebook' }
+  | { kind: 'watch' }
 
 export const investSheet = createStore<{ sheet: InvestSheet | null; key: number }>({ sheet: null, key: 0 })
 
