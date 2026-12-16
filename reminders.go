@@ -483,8 +483,8 @@ func vehicleReminders(ctx context.Context, db *sql.DB) (string, error) {
 			Modules []string `json:"modules"`
 		}
 		json.Unmarshal([]byte(p.prefs), &prefs)
-		vehiclesOn, workOn := slices.Contains(prefs.Modules, "vehicles"), slices.Contains(prefs.Modules, "work")
-		if !vehiclesOn && !workOn {
+		vehiclesOn, workOn, investOn := slices.Contains(prefs.Modules, "vehicles"), slices.Contains(prefs.Modules, "work"), slices.Contains(prefs.Modules, "invest")
+		if !vehiclesOn && !workOn && !investOn {
 			continue
 		}
 		var list []rankedReminder
@@ -497,6 +497,13 @@ func vehicleReminders(ctx context.Context, db *sql.DB) (string, error) {
 		}
 		if workOn {
 			got, err := a.workReminders(ctx, p.id, today)
+			if err != nil {
+				return "", err
+			}
+			list = append(list, got...)
+		}
+		if investOn {
+			got, err := a.zakatReminders(ctx, p.id, today)
 			if err != nil {
 				return "", err
 			}
@@ -516,21 +523,27 @@ func vehicleReminders(ctx context.Context, db *sql.DB) (string, error) {
 		if len(fresh) == 0 {
 			continue
 		}
-		// Work reminders open in /work; a mix opens the more urgent one's place.
-		tag, what, home := "vehicles", "your vehicles", "/due"
-		var anyWork, anyVehicle bool
+		// Work reminders open in /work and zakat in /invest; a mix opens the
+		// more urgent one's place.
+		kinds := map[string]bool{}
 		for _, it := range fresh {
-			if strings.HasPrefix(it.url, "/work") {
-				anyWork = true
-			} else {
-				anyVehicle = true
+			switch {
+			case strings.HasPrefix(it.url, "/work"):
+				kinds["work"] = true
+			case strings.HasPrefix(it.url, "/invest"):
+				kinds["invest"] = true
+			default:
+				kinds["vehicles"] = true
 			}
 		}
+		tag, what, home := "vehicles", "your vehicles", "/due"
 		switch {
-		case anyWork && anyVehicle:
+		case len(kinds) > 1:
 			tag, what, home = "kosh", "you", fresh[0].url
-		case anyWork:
+		case kinds["work"]:
 			tag, what, home = "work", "your work", "/work"
+		case kinds["invest"]:
+			tag, what, home = "invest", "you", "/invest"
 		}
 		n := notice{Title: fresh[0].title, Body: fresh[0].body, URL: fresh[0].url, Tag: tag}
 		if len(fresh) > 1 {

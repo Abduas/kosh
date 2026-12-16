@@ -549,6 +549,70 @@ var migrations = []string{
 	// Which parts of Kosh an agent connection may see (agent_sections.go);
 	// NULL is everything, as before.
 	`ALTER TABLE agent_connections ADD COLUMN sections TEXT;`,
+	// Invest, part one: the money plan, goals, gold and silver, and zakat
+	// (invest.go). Amounts in paise, weights in milligrams, fineness in
+	// parts per thousand.
+	`CREATE TABLE invest_plans (
+		user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		emergency_months INTEGER NOT NULL DEFAULT 6,
+		emergency_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+		buckets TEXT NOT NULL DEFAULT '[]',
+		zakat_on TEXT,
+		nisab TEXT NOT NULL DEFAULT 'silver',
+		stock_zakat TEXT NOT NULL DEFAULT 'market',
+		updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+
+	CREATE TABLE invest_goals (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		target INTEGER NOT NULL,
+		target_on TEXT,
+		saved INTEGER NOT NULL DEFAULT 0,
+		archived INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_goals_user ON invest_goals(user_id);
+
+	CREATE TABLE invest_metals (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		metal TEXT NOT NULL,
+		name TEXT NOT NULL,
+		weight_mg INTEGER NOT NULL,
+		fineness INTEGER NOT NULL,
+		bought_on TEXT,
+		cost INTEGER NOT NULL DEFAULT 0,
+		sold_on TEXT,
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_metals_user ON invest_metals(user_id);
+
+	CREATE TABLE invest_rates (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		metal TEXT NOT NULL,
+		on_date TEXT NOT NULL,
+		per_gram INTEGER NOT NULL,
+		source TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		PRIMARY KEY (user_id, metal, on_date)
+	);
+
+	CREATE TABLE invest_zakat (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		due_on TEXT NOT NULL,
+		amount INTEGER NOT NULL,
+		paid_on TEXT NOT NULL,
+		transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+		net INTEGER NOT NULL,
+		nisab INTEGER,
+		lines TEXT NOT NULL DEFAULT '[]',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_zakat_user ON invest_zakat(user_id);`,
 }
 
 func migrate(db *sql.DB) error {

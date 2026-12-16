@@ -277,17 +277,17 @@ var allowedPrefs = map[string]func(any) bool{
 		}
 		return true
 	},
-	// The parts of Kosh you use: "finance", "vehicles", "work", any of them.
+	// The parts of Kosh you use: "finance", "vehicles", "work", "invest", any of them.
 	// Missing means finance only, as before vehicles existed.
 	"modules": func(v any) bool {
 		list, ok := v.([]any)
-		if !ok || len(list) == 0 || len(list) > 3 {
+		if !ok || len(list) == 0 || len(list) > 4 {
 			return false
 		}
 		seen := map[string]bool{}
 		for _, x := range list {
 			s, ok := x.(string)
-			if !ok || (s != "finance" && s != "vehicles" && s != "work") || seen[s] {
+			if !ok || (s != "finance" && s != "vehicles" && s != "work" && s != "invest") || seen[s] {
 				return false
 			}
 			seen[s] = true

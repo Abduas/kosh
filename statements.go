@@ -359,6 +359,7 @@ func (a *api) roleCategory(ctx context.Context, db querier, uid int64, role stri
 var roleCategories = map[string]struct{ kind, name, icon, color string }{
 	labelInterest:    {"income", "Interest", "📈", "#8B5CF6"},
 	"interest-given": {"expense", "Interest given away", "🤲", "#14B8A6"},
+	"zakat":          {"expense", "Zakat", "🌙", "#059669"},
 	labelCharges:     {"expense", "Bank charges", "🧾", "#64748B"},
 }
 
