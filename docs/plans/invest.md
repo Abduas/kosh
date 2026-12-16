@@ -1,0 +1,215 @@
+# Invest module plan
+
+Status: planned 2026-12-16, nothing built yet.
+
+## Goal
+
+Help one person (the owner of the Kosh account) answer three questions:
+
+1. **How much can I invest this month, and where should it go?** Answered from their real income and spending in Kosh.
+2. **Is this stock or fund halal, and why?** Shariah screening with the numbers shown. TASIS by default, AAOIFI alongside.
+3. **Is it a good investment?** Fundamental, technical and news research, done by AI agents through Kosh's research system (below) and saved back into Kosh.
+
+Plus **zakat**: Kosh already knows bank balances, cash and money lent, so most of the calculation is automatic.
+
+## Owner's decisions (2026-12-16)
+
+- Shariah method: **TASIS by default**, AAOIFI shown alongside.
+- Gold: **physical gold only** (no Sovereign Gold Bonds, digital gold or gold ETFs).
+- Broker: **Zerodha** (holdings through Kite Connect's free Personal plan).
+- **Zakat in the first release.**
+- Main research agent: **Instinct** (MCP, its own computer and browser). Claude and others must work just as well.
+
+## Principles
+
+- **Agents gather, Kosh decides.** Anything a program can compute (ratios, verdicts, indicators, zakat, purification), Kosh's Go code computes. Agents do what only they can: find and read sources, navigate sites with the owner's logins, judge a company's business and the news.
+- **Kosh is the memory.** Every finding is saved with its sources, so any agent can pick up where another stopped.
+- **Every fact has evidence.** A figure without a source, a period and a unit is refused.
+- **Free data first.** Paid sources only where free ones fail.
+- **Kosh records and calculates. It never places orders.** Zerodha access is read-only in code.
+- **The advice is for the owner only.** Friends, members and share links never see Invest. Offering advice to others would need SEBI registration.
+- **"Not a fatwa."** Always show the method and numbers behind a result, and where methods disagree.
+- **Dime-simple screens.** Code stays separate (`invest*.go`, `invest_*` tables, `Invest*.tsx`, module `invest`), so it can be split out later.
+
+## Data sources
+
+| Need | Source | Cost | How |
+|---|---|---|---|
+| Daily prices, every NSE stock | NSE bhavcopy (BSE as fallback) | Free | `invest-prices` job each trading evening |
+| Mutual fund and ETF NAVs | AMFI daily NAV file | Free | Same job |
+| Gold and silver rates (gold value, nisab) | Published daily rates (IBJA or similar); check which is reachable from the server | Free | Same job; agent or manual as fallback |
+| Shariah list | Nifty50 / Nifty500 Shariah constituents (TASIS-screened monthly) | Free | `invest-shariah-list` job, monthly |
+| Results, announcements | NSE/BSE corporate announcements | Free | `invest-filings` job creates research tasks |
+| Fundamentals | Agents: Screener (owner's login, in the agent's browser), annual reports, exchange filings | Free | Research system; FinEdge API (₹2,000 a month) only if needed |
+| Zerodha holdings | Kite Connect Personal API | Free | "Sync with Zerodha" button (login each time; token lasts a day) |
+| Zerodha trade history | Console tradebook export (the API gives only today's trades) | Free | CSV import |
+| Other holdings | CDSL/NSDL CAS PDF, manual entry | Free | Parsed on the phone |
+
+**Check first:** NSE often blocks cloud servers. Before Phase 3, fetch one bhavcopy, the AMFI file, a gold-rate page and the Nifty Shariah list from the CraftIt server. Fallbacks: BSE, then an agent or the phone uploads the file.
+
+Prices are stored only for the **universe**: Shariah lists, holdings and watchlist (about 600 instruments, roughly 750k rows over 5 years).
+
+## The research system
+
+This is the part that lets Instinct, Claude or any MCP agent do research at full strength without guessing what Kosh wants.
+
+### 1. Research tasks: work orders, not open-ended chat
+
+Kosh writes the work down as tasks. An agent never has to decide what to do next.
+
+- `invest_tasks`: kind, stock, priority, why it exists ("Q3 results filed 12 Dec"), status, the agent holding it, lease expiry, playbook version, created and finished times.
+- **Statuses:** `open → claimed → submitted → accepted` (or `rejected` with reasons, which goes back to `open`), or `expired` when a lease runs out without a submission (also back to `open`).
+- **Lease:** a claim lasts 30 minutes and can be renewed. Two agents never work on the same task, and a crashed agent's task comes back by itself.
+- **Created by:** the daily `invest-filings` job (new results), the monthly list job (a stock joined or left the Shariah list), fundamentals older than 90 days, a ratio within 2 points of a limit, a new watchlist stock, a TASIS/AAOIFI disagreement, a thesis check after results, and the owner ("research Tata Elxsi").
+- **Priority:** holdings, then watchlist, then the rest of the universe; borderline compliance goes first within each group.
+
+Task kinds (each has a playbook):
+
+| Kind | Agent delivers |
+|---|---|
+| `fundamentals` | One period's figures from the balance sheet, P&L and cash flow, with evidence |
+| `business_activity` | Segments and revenue shares, any non-permissible lines, a halal / doubtful / not-halal judgment with reasons |
+| `results_review` | What changed this quarter and what it means for the thesis |
+| `news_scan` | Material events since the last scan (rated, sourced) |
+| `thesis` | Why own it, the risks, and what would make the owner sell |
+| `verify` | An independent second reading of figures another agent submitted |
+
+### 2. Playbooks: written instructions for each task kind
+
+Each task kind has a versioned playbook stored in Kosh (Markdown in the repo, embedded in the binary):
+
+- **Where to look, in order:** Screener company page or its Excel export, the annual report on BSE/NSE, the exchange's results filing.
+- **Exact field definitions for TASIS.** For example: interest-bearing debt = long-term + short-term borrowings + current maturities of long-term debt (state whether lease liabilities are included), and which line is "interest income".
+- **Pitfalls:** consolidated vs standalone (TASIS uses which; record both if possible), ₹ crore vs lakh, fiscal year ends, restated figures, banks' and NBFCs' different layouts.
+- **Output schema** with one worked example.
+- **What counts as done.**
+
+They're served three ways, so every client gets them:
+- **MCP resources:** `kosh://playbooks/fundamentals` and so on. Today `resources/list` returns an empty list.
+- **MCP prompts:** `research_session` ("work through Kosh's research queue") and `research_stock`. Today `prompts/list` is empty.
+- **Inside the task brief itself**, for clients that only use tools.
+
+A submission records the playbook version, so when a playbook improves, Kosh knows which old findings to recheck.
+
+### 3. The brief: everything for one task in one call
+
+`claim_task` returns a **brief**: the task and why it exists, the stock's identity (NSE symbol, BSE code, ISIN, Screener URL), what Kosh already has (last fundamentals, previous notes, current screens and how close each ratio is to its limit), the playbook, the output schema, and the owner's context as permitted (plan and goals, not transactions).
+
+An agent with a browser can start immediately, with no back-and-forth.
+
+### 4. Evidence on every figure
+
+Each submitted figure is `{value, unit, period_end, basis (consolidated/standalone), source_url, location (page, table or line), quote (the text as printed), retrieved_at}`.
+
+Agents with a computer can also upload the source file itself (the Screener Excel export, an annual-report PDF) through **`get_upload_link`**. This one-time Kosh URL streams the file into the bucket. Kosh never hands out bucket credentials.
+
+### 5. Kosh checks every submission
+
+Deterministic Go checks run before anything is accepted. Each failure comes back as a specific, fixable message:
+
+- **Balance sheet adds up:** assets ≈ liabilities + equity, within 1%.
+- **Units sanity:** implied market cap (price × shares) against the figures. "total_assets looks like ₹ lakh, not crore."
+- **Continuity:** a jump of more than 3× from the previous period needs a note.
+- **Period matches the task;** consolidated or standalone is stated.
+- **Schema:** required fields and sources present.
+- **Uploaded files are parsed by Kosh, not the agent.** For a Screener export, Kosh reads the figures from the file and compares them with what the agent typed. (The export's layout must be confirmed first.)
+
+Then the **two-source rule:** if a TASIS ratio lands within 2 points of its limit, or the result disagrees with the Nifty Shariah list, Kosh opens a `verify` task. It must come from a different source or a different agent. Kosh accepts the figures only when both agree within tolerance.
+
+### 6. Facts and opinions kept apart
+
+- **Facts** (figures, filings, business segments) are checked, versioned and never overwritten. A correction adds a new version.
+- **Opinions** (notes, theses, news reads) are saved as they are, with the agent's name and date, and never feed a verdict directly.
+- A **thesis** per holding lists "sell if…" conditions. After each result, a `results_review` task checks them and tells the owner if one is hit.
+
+### 7. Agent profiles and the audit trail
+
+- Each connection can state what it can do (`browser`, `computer`, `login:screener`). Tasks that need them (for example, an export that needs a Screener login) go only to agents that have them. Instinct gets everything; a chat-only client gets reading tasks.
+- `invest_task_events` logs every claim, submission, rejection and acceptance. The owner can see "Instinct did 12 tasks last night, 1 rejected: units".
+- **Per-agent quality:** acceptance rate, rejections by reason, how often its verdicts disagree with the Nifty list. This shows whether Instinct or Claude does better.
+- **Golden set:** 5 stocks with figures checked by hand. A new agent or playbook runs them first, which tests it before its results count.
+
+### 8. Safety
+
+- Agents can write only to Invest research tables, through the research tools. They can't touch Money, People or settings, and they can't delete anything.
+- Text from web pages, filings and agents is data, never instructions. Playbooks tell agents the same about the pages they read.
+- Screener and Zerodha logins stay in the agent's browser or with the owner. Kosh never stores a Screener password.
+- Per-section permissions (Phase 0) limit what each agent can read.
+
+### Research tools (MCP, section `invest`)
+
+| Tool | Kind | |
+|---|---|---|
+| `research_queue` | read | Open tasks for this agent's capabilities, by priority |
+| `claim_task` | write | Lease a task and get its brief |
+| `renew_task` | write | Extend the lease |
+| `submit_task` | write | Submit the output. Returns accepted, or rejected with fixable reasons |
+| `release_task` | write | Give a task back, with a reason ("Screener asked to log in") |
+| `get_upload_link` | write | One-time upload URL for a source file |
+| `request_research` | write | Ask for a task ("research Tata Elxsi") |
+| `get_playbook` | read | A playbook by kind (for tools-only clients) |
+| `invest_overview` | read | Plan, surplus, holdings, halal status, drift |
+| `get_stock` | read | Everything Kosh knows about one stock |
+
+**A session for Instinct or Claude:** "Use the research_session prompt" → loop: `research_queue` → `claim_task` → do the work → `submit_task` → fix any rejection → next task, until the queue is empty or the budget runs out. The prompt carries the loop and the budget (for example 10 tasks or 30 minutes).
+
+## Phases
+
+### Phase 0 · Agent permissions per section
+
+- Migration: add `sections TEXT` (NULL = everything) and `capabilities TEXT` to `agent_connections`.
+- Sections: `money`, `people`, `vehicles`, `work`, `invest`, `money_summary` (monthly income, spending and surplus only).
+- Every tool declares its section. `kosh_api` checks the path against the connection's sections.
+- The OAuth consent screen and the Agents screen let the owner tick sections and capabilities.
+- Tests: a connection without `money` can't read transactions through tools or `kosh_api`.
+
+### Phase 1 · Money plan and zakat
+
+- **Monthly surplus:** average income − spending over the last 3–6 months, leaving out transfers and loans.
+- **Emergency fund:** a target in months of spending and the account that holds it.
+- **Allocation buckets** (percentages) → "this month: invest ₹X, split into…". Goals with a monthly amount needed.
+- **Physical gold:** purchases with grams, purity (24K/22K/18K), price paid and making charges. Value comes from the daily rate.
+- **Zakat:**
+  - The owner sets the zakat date (lunar year) and the nisab basis (silver or gold; silver is common in India and is the more cautious choice).
+  - Kosh adds up cash and bank balances, money lent that's expected back (from People), gold (by purity), silver, and investments (stocks by the owner's chosen method: full market value, or the zakatable-assets share), then subtracts debts due now.
+  - Each line shows its source. Push reminders go out 30 and 7 days before the date. Payment is recorded as an expense in a "Zakat" category.
+- Tables: `invest_plans`, `invest_goals`, `invest_gold`, `invest_zakat_years`.
+
+### Phase 2 · Holdings
+
+- `invest_assets`, `invest_trades` (holdings derived; optional link to Money), `invest_watch`.
+- **Zerodha:** the owner creates a Kite Connect Personal app; `KITE_API_KEY` and `KITE_API_SECRET` are set in CraftIt. "Sync with Zerodha" goes through Kite's login and reads holdings only, then reconciles. Kosh calls holdings endpoints only; order endpoints are never called.
+- Console tradebook CSV import for history. CAS PDF import on the phone for anything outside Zerodha.
+
+### Phase 3 · Prices and Shariah screening
+
+- Jobs: `invest-prices` (weekdays at 19:00 IST: bhavcopy, NAVs, gold and silver), `invest-shariah-list` (monthly), `invest-filings` (daily, creates tasks).
+- `invest_fundamentals` (versioned, with evidence), `invest_screens` (TASIS and AAOIFI, ratios, pass/fail, the fundamentals version used), `invest_index_members` (dated).
+- Push alerts when a holding leaves the list, fails a screen, or the methods disagree.
+- Indicators in Go: 50- and 200-day averages, RSI(14), 52-week range, drawdown, volatility.
+- Purification: dividends × non-permissible income share. "Interest given away" is widened into "Given away (interest and purification)".
+
+### Phase 4 · Research system
+
+Everything in "The research system" above: tasks, playbooks (fundamentals, business_activity and verify first), briefs, checks, the two-source rule, uploads, MCP resources and prompts, the event log, agent quality and the golden set.
+
+### Phase 5 · Screens
+
+- **Invest tab:** This month, Holdings (value, gain, halal badge), Watchlist, To purify, Zakat.
+- **Stock page:** chart, the halal result with both methods' ratios and a plain-words reason, research notes with sources and agent, thesis.
+- **Research page:** the queue, what each agent did, rejections, agent quality.
+- **Settings → Invest:** method (TASIS), emergency months, buckets, goals, zakat date and nisab basis, Zerodha connection.
+
+### Later
+
+FinEdge or another fundamentals API, fund look-through, and other brokers.
+
+## Checks before each phase ships
+
+`go vet ./...`, the tests (`invest_test.go`, `agent_invest_test.go`, playbook schema tests), `cd web && npm run typecheck`, `make build`. Schedule new jobs in CraftIt's Jobs tab.
+
+## Still open
+
+- Zakat on stocks: full market value or the zakatable-assets share? (Asked in Settings, one choice per holding or for all.)
+- Which gold-rate source is reachable from the server.
+- Whether Screener's Excel export layout is stable enough for Kosh to parse.
