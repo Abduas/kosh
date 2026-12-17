@@ -1,6 +1,6 @@
 # Invest module plan
 
-Status: phases 0 to 3 built 2026-12-16.
+Status: phases 0 to 3 built 2026-12-16; phase 4 built 2026-12-17.
 
 ## Goal
 
@@ -39,7 +39,7 @@ Plus **zakat**: Kosh already knows bank balances, cash and money lent, so most o
 | Mutual fund and ETF NAVs | AMFI daily NAV file | Free | Same job |
 | Gold and silver rates (gold value, nisab) | Published daily rates (IBJA or similar); check which is reachable from the server | Free | Same job; agent or manual as fallback |
 | Shariah list | Nifty50 / Nifty500 Shariah constituents (TASIS-screened monthly) | Free | `invest-shariah-list` job, monthly |
-| Results, announcements | NSE/BSE corporate announcements | Free | `invest-filings` job creates research tasks |
+| Results, announcements | NSE announcements RSS (public archives host) | Free | `invest-filings` job, hourly, creates research tasks |
 | Fundamentals | Agents: Screener (owner's login, in the agent's browser), annual reports, exchange filings | Free | Research system; FinEdge API (₹2,000 a month) only if needed |
 | Zerodha holdings | Kite Connect Personal API | Free | "Sync with Zerodha" button (login each time; token lasts a day) |
 | Zerodha trade history | Console tradebook export (the API gives only today's trades) | Free | CSV import |
@@ -219,9 +219,35 @@ Then the **two-source rule:** if a TASIS ratio lands within 2 points of its limi
   - Dividends and the "to purify" amount: Phase 5, with the stock page.
   - `invest-filings` (results create research tasks): Phase 4, with tasks.
 
-### Phase 4 · Research system
+### Phase 4 · Research system (built 2026-12-17)
 
-Everything in "The research system" above: tasks, playbooks (fundamentals, business_activity and verify first), briefs, checks, the two-source rule, uploads, MCP resources and prompts, the event log, agent quality and the golden set.
+- **Tables:** `invest_tasks` (one open task per stock and kind), `invest_task_events` (the audit trail), `invest_notes` (opinions), `invest_filings`, `invest_uploads`. New columns: `agent_connections.capabilities`; `invest_fundamentals.connection_id, reading_of, checked, check_note, playbook`; `invest_business.connection_id, playbook`.
+- **Playbooks** (`playbooks/*.md`, embedded): fundamentals, verify, business_activity, results_review, news_scan, thesis. Each has front matter (kind, version, title); a submission records `kind@version`.
+- **Tasks come from:**
+  - the evening `invest-market` run (`planResearch`): a business review when there's none; figures when there are none or they're older than the latest financial year (31 March, due by mid-June); for holdings, a thesis and a news scan every 30 days;
+  - **`invest-filings`**, a new hourly job (`CRON_TZ=Asia/Kolkata 5 7-23 * * *`): NSE's public announcements feed (`nsearchives…/RSS/Online_announcements.xml`, about ten hours deep; the old Financial_Results feed is stale). A results filing for a stock someone holds or watches opens a results review, and results to 31 March also open a figures task;
+  - the two-source rule (below); news an agent marks as touching the Shariah screen (opens a business review);
+  - the owner (Research sheet, the stock panel) or an agent on their behalf (`request_research`), first in line.
+- Kosh's own tasks for stocks no longer held or watched are cancelled. A task an agent gives up on isn't asked for again for a while (30 days for figures, 90 for business).
+- **Priority:** the owner's requests, then holdings, then the watchlist; within each, verify, business, figures, results, news, thesis.
+- **Leases:** 30 minutes, renewable. A lapsed lease is open again and logged as "expired" against its holder when someone else takes it (no job needed).
+- **Capabilities:** the agent states them once in `research_queue` (`can`: web, browser, computer, login:screener) and Kosh remembers them on the connection. Figures and second readings need `browser`. An agent that hasn't said is shown everything. (Not a setting in the app: it only routes work, it grants nothing.)
+- **The brief** (`claim_task`): the task and why, the stock with Screener and NSE links, what Kosh knows (verdict, ratios, figures, business, notes, holding, needs), recent filings, the playbook and how to submit. A results review or news scan also gets the thesis's `sell_if`, and a news scan gets `since`.
+- **Checks:** the Phase 3 figure checks, plus the year the task wants (a year ending another month is fine; older is refused). A rejection lists what to fix, is logged with a reason (units, evidence, missing, period, independence…) and leaves the task with the agent.
+- **Two-source rule:** figures with a TASIS ratio within 2 points of its limit, or disagreeing with the Nifty500 Shariah list, are marked `pending` and a verify task opens.
+  - The verify brief names the year, basis, figures and the documents the first reading used, **never the values**.
+  - A second reading from the same agent must use different documents.
+  - Readings agreeing within 1% (or 0.1% of total assets) are both `agreed`. Otherwise the stock shows **doubtful**, and a third reading is asked for. After three readings that don't agree, the owner gets a push.
+- **Opinions** (`invest_notes`): results reviews (changes, a check of each sell condition, with a push when one is hit), news scans (dated events with links, impact, Shariah flag) and theses (why, risks, sell_if). They never change a verdict.
+- **Uploads:** `get_upload_link` gives a one-time, one-hour URL (`PUT`/`POST /api/invest/uploads/{token}`). The file streams to the bucket (`research/…`) with its SHA-256: PDF, Excel, CSV, HTML, PNG or JPEG, up to 50 MB. The owner opens files from the Research sheet; HTML downloads, and files are served sandboxed.
+- **MCP:** `resources/list` and `resources/read` serve `kosh://playbooks/<kind>`. Prompts: `research_session` (tasks argument) and `research_stock` (symbol). The HTTP agent page has a Research section.
+- **Screens:**
+  - a "Research by your agents" card on Holdings, opening a sheet with: ask by symbol, the queue (cancel any task), each agent's numbers for 90 days (done, rejected by reason, given back, timed out, disagreements with the list), recent activity and files;
+  - the stock panel shows the thesis, the latest results review and news, the tasks waiting, and "Ask an agent to research it".
+- **Not built:**
+  - **Golden set:** needs hand-checked figures first; a new agent's numbers in the Research sheet show its quality meanwhile.
+  - **Parsing Screener's export:** the layout is unconfirmed; uploads are kept as evidence only.
+  - **Owner context in the brief** (plan and goals): agents with the invest section can already read `invest_overview`.
 
 ### Phase 5 · Screens
 

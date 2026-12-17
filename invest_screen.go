@@ -168,6 +168,11 @@ type fundRecord struct {
 	By        string  `json:"by"`
 	Note      string  `json:"note"`
 	At        string  `json:"at"`
+	// A second reading: "" (none needed yet), pending, agreed or disagreed.
+	Checked   string `json:"checked,omitempty"`
+	CheckNote string `json:"checkNote,omitempty"`
+	ReadingOf *int64 `json:"readingOf,omitempty"`
+	connID    *int64
 }
 
 type businessSegment struct {
@@ -273,8 +278,8 @@ func (a *api) latestFigures(ctx context.Context, uid int64, ids []int64) (map[in
 		return out, nil
 	}
 	in, args := idList(ids)
-	rows, err := a.db.QueryContext(ctx, `SELECT id, asset_id, period_end, basis, figures, submitted_by, note, created_at FROM invest_fundamentals
-		WHERE user_id = ? AND asset_id IN (`+in+`) ORDER BY asset_id, period_end DESC, basis = 'consolidated' DESC, id DESC`, append([]any{uid}, args...)...)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, asset_id, period_end, basis, figures, submitted_by, note, created_at, checked, check_note, reading_of, connection_id
+		FROM invest_fundamentals WHERE user_id = ? AND asset_id IN (`+in+`) ORDER BY asset_id, period_end DESC, basis = 'consolidated' DESC, id DESC`, append([]any{uid}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +287,7 @@ func (a *api) latestFigures(ctx context.Context, uid int64, ids []int64) (map[in
 	for rows.Next() {
 		var x fundRecord
 		var raw string
-		if err := rows.Scan(&x.ID, &x.AssetID, &x.PeriodEnd, &x.Basis, &raw, &x.By, &x.Note, &x.At); err != nil {
+		if err := rows.Scan(&x.ID, &x.AssetID, &x.PeriodEnd, &x.Basis, &raw, &x.By, &x.Note, &x.At, &x.Checked, &x.CheckNote, &x.ReadingOf, &x.connID); err != nil {
 			return nil, err
 		}
 		if out[x.AssetID] != nil {
@@ -483,6 +488,18 @@ func decide(s *shariahStatus, x investAsset, idx indexes, isin string, inParent 
 	}
 	if len(dis) > 0 {
 		s.Disagreement = strings.Join(dis, "; ") + "."
+	}
+	// Figures that decide the verdict count fully once a second reading
+	// agrees. Two readings that disagree leave it doubtful.
+	if f := s.Figures; f != nil && s.Verdict != verdictUnknown && (b == nil || b.Verdict != "not_permissible") {
+		switch f.Checked {
+		case checkDisagreed:
+			set(verdictDoubtful, "Two readings of the figures for the year to "+fmtDay(f.PeriodEnd)+" disagree: "+f.CheckNote+". A third reading will settle it.")
+		case checkPending:
+			s.Reason += " The figures are close to a limit, so a second reading from another source is on its way."
+		case checkAgreed:
+			s.Reason += " Two independent readings of the figures agree."
+		}
 	}
 	if s.Figures != nil && s.Figures.PeriodEnd < reminderToday().AddDate(0, -18, 0).Format(dateLayout) {
 		s.Reason += " The figures are for the year to " + fmtDay(s.Figures.PeriodEnd) + "; newer ones would help."
@@ -717,6 +734,9 @@ type stockView struct {
 	Held       *holding       `json:"held"`
 	Watched    bool           `json:"watched"`
 	Chart      []chartPoint   `json:"chart"`
+	// Research: the latest note of each kind, and tasks still open.
+	Notes []researchNote `json:"notes"`
+	Tasks []researchTask `json:"tasks"`
 }
 
 type listingView struct {
@@ -733,6 +753,7 @@ type fundVersion struct {
 	Basis     string `json:"basis"`
 	By        string `json:"by"`
 	At        string `json:"at"`
+	Checked   string `json:"checked,omitempty"`
 }
 
 type chartPoint struct {
@@ -747,7 +768,7 @@ func (a *api) loadAsset(ctx context.Context, id int64) (investAsset, error) {
 }
 
 func (a *api) stock(ctx context.Context, uid int64, x investAsset) (stockView, error) {
-	out := stockView{Asset: x, Versions: []fundVersion{}, Chart: []chartPoint{}}
+	out := stockView{Asset: x, Versions: []fundVersion{}, Chart: []chartPoint{}, Notes: []researchNote{}, Tasks: []researchTask{}}
 	if x.ISIN != nil {
 		var l listingView
 		err := a.db.QueryRowContext(ctx, `SELECT symbol, name, series, exchange, last_on FROM invest_listings WHERE isin = ?`, *x.ISIN).
@@ -771,16 +792,34 @@ func (a *api) stock(ctx context.Context, uid int64, x investAsset) (stockView, e
 		return out, err
 	}
 	out.Shariah = st[x.ID]
-	rows, err := a.db.QueryContext(ctx, `SELECT id, period_end, basis, submitted_by, created_at FROM invest_fundamentals WHERE user_id = ? AND asset_id = ? ORDER BY period_end DESC, id DESC`, uid, x.ID)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, period_end, basis, submitted_by, created_at, checked FROM invest_fundamentals WHERE user_id = ? AND asset_id = ? ORDER BY period_end DESC, id DESC`, uid, x.ID)
 	if err != nil {
 		return out, err
 	}
 	out.Versions, err = scanAll(rows, nil, func(r *sql.Rows) (v fundVersion, err error) {
-		err = r.Scan(&v.ID, &v.PeriodEnd, &v.Basis, &v.By, &v.At)
+		err = r.Scan(&v.ID, &v.PeriodEnd, &v.Basis, &v.By, &v.At, &v.Checked)
 		return
 	})
 	if err != nil {
 		return out, err
+	}
+	if x.ID != 0 {
+		if out.Notes, err = a.notesFor(ctx, uid, x.ID); err != nil {
+			return out, err
+		}
+		now := nowUTC()
+		rows, err := a.db.QueryContext(ctx, `SELECT `+taskCols+` FROM invest_tasks t JOIN invest_assets x ON x.id = t.asset_id
+			WHERE t.user_id = ? AND t.asset_id = ? AND t.status IN ('open', 'claimed') ORDER BY t.priority, t.id`, uid, x.ID)
+		tasks, err := scanAll(rows, err, func(r *sql.Rows) (researchTask, error) { return scanTask(r) })
+		if err != nil {
+			return out, err
+		}
+		for i := range tasks {
+			tasks[i].live(now)
+		}
+		if tasks != nil {
+			out.Tasks = tasks
+		}
 	}
 	held, err := a.loadHoldings(ctx, uid)
 	if err != nil {
@@ -953,6 +992,14 @@ func (a *api) fundProblems(ctx context.Context, uid, assetID int64, isin string,
 	return fig, p
 }
 
+// submitMeta is where a submission came from: the agent connection, the
+// playbook it followed and, for a second reading, the figures it checks.
+type submitMeta struct {
+	connID    int64
+	playbook  string
+	readingOf int64
+}
+
 // POST /api/invest/fundamentals: one year's figures for a stock, each with
 // where it was read. Nothing is overwritten; a correction is a new version.
 func (a *api) addFundamentals(w http.ResponseWriter, r *http.Request, uid int64) {
@@ -960,31 +1007,35 @@ func (a *api) addFundamentals(w http.ResponseWriter, r *http.Request, uid int64)
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx := r.Context()
+	res, err := a.saveFundamentals(r.Context(), uid, in, submitMeta{})
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (a *api) saveFundamentals(ctx context.Context, uid int64, in fundamentalsIn, meta submitMeta) (shariahRes, error) {
+	var res shariahRes
 	if in.Kind == "" {
 		in.Kind = "stock"
 	}
 	if in.Kind != "stock" {
-		respondErr(w, errValidation("Kosh screens shares, not funds"))
-		return
+		return res, errValidation("Kosh screens shares, not funds")
 	}
 	if err := in.assetRef.clean(); err != nil {
-		respondErr(w, err)
-		return
+		return res, err
 	}
 	if in.ISIN == "" && in.Symbol == "" {
-		respondErr(w, errValidation("Say which stock: its ISIN or NSE symbol"))
-		return
+		return res, errValidation("Say which stock: its ISIN or NSE symbol")
 	}
 	id, err := assetID(ctx, a.db, in.assetRef)
 	if err != nil {
-		respondErr(w, err)
-		return
+		return res, err
 	}
 	x, err := a.loadAsset(ctx, id)
 	if err != nil {
-		serverError(w, err)
-		return
+		return res, err
 	}
 	isin := ""
 	if x.ISIN != nil {
@@ -992,23 +1043,30 @@ func (a *api) addFundamentals(w http.ResponseWriter, r *http.Request, uid int64)
 	}
 	fig, problems := a.fundProblems(ctx, uid, id, isin, in)
 	if len(problems) > 0 {
-		respondErr(w, errValidation("Not saved. Fix these and send again: "+strings.Join(problems, "; ")+"."))
-		return
+		return res, errValidation("Not saved. Fix these and send again: " + strings.Join(problems, "; ") + ".")
 	}
 	raw, _ := json.Marshal(fig)
-	var fid int64
-	err = a.db.QueryRowContext(ctx, `INSERT INTO invest_fundamentals (user_id, asset_id, period_end, basis, figures, submitted_by, note) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		uid, id, in.PeriodEnd, in.Basis, string(raw), truncateRunes(cmpOr(strings.TrimSpace(in.By), "You"), 60), truncateRunes(strings.TrimSpace(in.Note), 1000)).Scan(&fid)
-	if err != nil {
-		serverError(w, err)
-		return
+	var conn, readingOf any
+	if meta.connID != 0 {
+		conn = meta.connID
 	}
+	if meta.readingOf != 0 {
+		readingOf = meta.readingOf
+	}
+	err = a.db.QueryRowContext(ctx, `INSERT INTO invest_fundamentals (user_id, asset_id, period_end, basis, figures, submitted_by, note, connection_id, reading_of, playbook)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		uid, id, in.PeriodEnd, in.Basis, string(raw), truncateRunes(cmpOr(strings.TrimSpace(in.By), "You"), 60), truncateRunes(strings.TrimSpace(in.Note), 1000),
+		conn, readingOf, meta.playbook).Scan(&res.ID)
+	if err != nil {
+		return res, err
+	}
+	res.AssetID = id
 	st, err := a.shariahFor(ctx, uid, []investAsset{x})
 	if err != nil {
-		serverError(w, err)
-		return
+		return res, err
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": fid, "assetId": id, "shariah": st[id]})
+	res.Shariah = st[id]
+	return res, nil
 }
 
 type businessIn struct {
@@ -1026,11 +1084,19 @@ func (a *api) addBusiness(w http.ResponseWriter, r *http.Request, uid int64) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx := r.Context()
-	in.Kind = "stock"
-	if err := in.assetRef.clean(); err != nil {
+	res, err := a.saveBusiness(r.Context(), uid, in, submitMeta{})
+	if err != nil {
 		respondErr(w, err)
 		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (a *api) saveBusiness(ctx context.Context, uid int64, in businessIn, meta submitMeta) (shariahRes, error) {
+	var res shariahRes
+	in.Kind = "stock"
+	if err := in.assetRef.clean(); err != nil {
+		return res, err
 	}
 	var p []string
 	if in.ISIN == "" && in.Symbol == "" {
@@ -1074,36 +1140,38 @@ func (a *api) addBusiness(w http.ResponseWriter, r *http.Request, uid int64) {
 		p = append(p, "at most 30 segments and 20 sources")
 	}
 	if len(p) > 0 {
-		respondErr(w, errValidation("Not saved. Fix these and send again: "+strings.Join(p, "; ")+"."))
-		return
+		return res, errValidation("Not saved. Fix these and send again: " + strings.Join(p, "; ") + ".")
 	}
 	id, err := assetID(ctx, a.db, in.assetRef)
 	if err != nil {
-		respondErr(w, err)
-		return
+		return res, err
 	}
 	if in.Segments == nil {
 		in.Segments = []businessSegment{}
 	}
 	segs, _ := json.Marshal(in.Segments)
 	srcs, _ := json.Marshal(sources)
-	var bid int64
-	if err := a.db.QueryRowContext(ctx, `INSERT INTO invest_business (user_id, asset_id, verdict, summary, segments, sources, submitted_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		uid, id, in.Verdict, truncateRunes(in.Summary, 1500), string(segs), string(srcs), truncateRunes(cmpOr(strings.TrimSpace(in.By), "You"), 60)).Scan(&bid); err != nil {
-		serverError(w, err)
-		return
+	var conn any
+	if meta.connID != 0 {
+		conn = meta.connID
 	}
+	if err := a.db.QueryRowContext(ctx, `INSERT INTO invest_business (user_id, asset_id, verdict, summary, segments, sources, submitted_by, connection_id, playbook)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		uid, id, in.Verdict, truncateRunes(in.Summary, 1500), string(segs), string(srcs), truncateRunes(cmpOr(strings.TrimSpace(in.By), "You"), 60),
+		conn, meta.playbook).Scan(&res.ID); err != nil {
+		return res, err
+	}
+	res.AssetID = id
 	x, err := a.loadAsset(ctx, id)
 	if err != nil {
-		serverError(w, err)
-		return
+		return res, err
 	}
 	st, err := a.shariahFor(ctx, uid, []investAsset{x})
 	if err != nil {
-		serverError(w, err)
-		return
+		return res, err
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": bid, "assetId": id, "shariah": st[id]})
+	res.Shariah = st[id]
+	return res, nil
 }
 
 type indexListIn struct {

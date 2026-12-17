@@ -1,4 +1,4 @@
-import { FileUp, Minus, Plus, Trash2 } from 'lucide-react'
+import { ExternalLink, FileText, FileUp, Minus, Plus, Trash2, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '../lib/api'
@@ -20,7 +20,13 @@ import {
   useSaveRate,
   useTrades,
   useIndexLists,
+  useCancelTask,
+  useRequestResearch,
+  useResearch,
   useStock,
+  taskKinds,
+  type ResearchNote,
+  type ResearchTask,
   useUnwatch,
   useUploadIndexList,
   useWatch,
@@ -62,6 +68,7 @@ export function InvestSheets() {
     watch: 'Watch a stock or fund',
     stock: s?.kind === 'stock' ? s.label : '',
     'shariah-list': 'Nifty500 Shariah list',
+    research: 'Research',
   }
   return (
     <Sheet open={!!sheet} onOpenChange={(o) => !o && closeInvestSheet()} title={s ? titles[s.kind] : ''}>
@@ -78,6 +85,7 @@ export function InvestSheets() {
       {s?.kind === 'watch' && <WatchForm key={key} />}
       {s?.kind === 'stock' && <StockPanel key={key} assetId={s.assetId} />}
       {s?.kind === 'shariah-list' && <ShariahListForm key={key} />}
+      {s?.kind === 'research' && <ResearchPanel key={key} />}
     </Sheet>
   )
 }
@@ -748,7 +756,8 @@ export function StockPanel({ assetId }: { assetId: number }) {
           )}
           <p className="mt-1.5 text-[12px] text-ink-3">
             {[
-              sh.figures && `Figures for the year to ${shortDate(sh.figures.periodEnd)} (${sh.figures.basis}), from ${sh.figures.by}`,
+              sh.figures &&
+                `Figures for the year to ${shortDate(sh.figures.periodEnd)} (${sh.figures.basis}), from ${sh.figures.by}${sh.figures.checked === 'agreed' ? ', checked twice' : ''}`,
               sh.business && `Business reviewed by ${sh.business.by}`,
               sh.index && `Nifty500 Shariah list of ${shortDate(sh.index.asOf)}`,
             ]
@@ -765,6 +774,7 @@ export function StockPanel({ assetId }: { assetId: number }) {
           {sh.business.summary}
         </div>
       )}
+      {v.asset.kind === 'stock' && v.asset.id > 0 && <StockResearch assetId={v.asset.id} notes={v.notes} tasks={v.tasks} />}
 
       {ind ? (
         <div>
@@ -791,6 +801,247 @@ export function StockPanel({ assetId }: { assetId: number }) {
       ) : (
         v.asset.kind !== 'fund' && <p className="px-1 text-[13px] text-ink-3">No prices yet. Kosh fetches them every weekday evening.</p>
       )}
+    </div>
+  )
+}
+
+const ago = (at: string) => {
+  const mins = Math.round((Date.now() - new Date(at).getTime()) / 60000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  if (mins < 48 * 60) return `${Math.round(mins / 60)} h ago`
+  return shortDate(at.slice(0, 10))
+}
+
+const impactTone = { positive: 'text-pos', negative: 'text-neg', neutral: 'text-ink-3' } as const
+
+function SourceLink({ href }: { href: string }) {
+  let host = href
+  try {
+    host = new URL(href).hostname.replace(/^www\./, '')
+  } catch {
+    /* shown as it is */
+  }
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-0.5 text-accent">
+      {host}
+      <ExternalLink className="size-3" />
+    </a>
+  )
+}
+
+/** What agents found about a stock: the thesis, the latest results and news. */
+function StockResearch({ assetId, notes, tasks }: { assetId: number; notes: ResearchNote[]; tasks: ResearchTask[] }) {
+  const ask = useRequestResearch()
+  const note = (k: ResearchNote['kind']) => notes.find((n) => n.kind === k)
+  const thesis = note('thesis')
+  const results = note('results_review')
+  const news = note('news_scan')
+  const hits = results?.body.thesis_check?.filter((c) => c.hit) ?? []
+  const byLine = (n: ResearchNote) => `${n.by} · ${ago(n.at)}`
+  return (
+    <div>
+      <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">Research</p>
+      <div className="space-y-2">
+        {thesis && (
+          <div className="rounded-2xl bg-surface-2 px-3.5 py-3">
+            <p className="text-[12px] text-ink-3">Thesis · {byLine(thesis)}</p>
+            <p className="mt-1 text-[14px] leading-snug">{thesis.summary}</p>
+            {!!thesis.body.sell_if?.length && (
+              <>
+                <p className="mt-2 text-[12px] font-medium text-ink-2">Sell if</p>
+                <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-[13px] text-ink-2">
+                  {thesis.body.sell_if.map((c) => (
+                    <li key={c}>{c}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+        {results && (
+          <div className="rounded-2xl bg-surface-2 px-3.5 py-3">
+            <p className="text-[12px] text-ink-3">
+              Results{results.body.period_end ? ` to ${shortDate(results.body.period_end)}` : ''} · {byLine(results)}
+            </p>
+            <p className="mt-1 text-[14px] leading-snug">{results.summary}</p>
+            {hits.map((c) => (
+              <p key={c.condition} className="mt-1.5 text-[13px] font-medium leading-snug text-warn">
+                Sell condition hit: {c.condition} ({c.why})
+              </p>
+            ))}
+          </div>
+        )}
+        {news && (
+          <div className="rounded-2xl bg-surface-2 px-3.5 py-3">
+            <p className="text-[12px] text-ink-3">News · {byLine(news)}</p>
+            <p className="mt-1 text-[14px] leading-snug">{news.summary}</p>
+            {news.body.events?.slice(0, 5).map((e) => (
+              <p key={e.headline} className="mt-1.5 text-[13px] leading-snug">
+                <span className={cn('font-medium', impactTone[e.impact])}>{shortDate(e.date)}</span> {e.headline} <SourceLink href={e.source} />
+              </p>
+            ))}
+          </div>
+        )}
+        {tasks.length > 0 ? (
+          <p className="px-1 text-[12px] text-ink-3">
+            Waiting for an agent: {tasks.map((t) => taskKinds[t.kind] + (t.status === 'claimed' && t.claimedBy ? ` (${t.claimedBy} on it)` : '')).join(', ')}.
+          </p>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={ask.isPending}
+            onClick={() =>
+              ask.mutate(
+                { assetId },
+                {
+                  onSuccess: (r) => {
+                    haptic(10)
+                    toast.success(r.added.length ? `Asked for ${r.added.map((k) => taskKinds[k].toLowerCase()).join(', ')}` : 'Already in the queue')
+                  },
+                  onError: (e) => toast.error(errorMessage(e)),
+                },
+              )
+            }
+          >
+            Ask an agent to research it
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const eventWords: Record<string, string> = {
+  created: 'opened',
+  claimed: 'took',
+  renewed: 'kept',
+  released: 'gave back',
+  dropped: 'dropped',
+  rejected: 'had rejected',
+  accepted: 'finished',
+  expired: 'ran out of time on',
+  cancelled: 'cancelled',
+}
+
+/** The research queue, what each agent did, and the files they sent. */
+function ResearchPanel() {
+  const r = useResearch().data
+  const ask = useRequestResearch()
+  const cancel = useCancelTask()
+  const [symbol, setSymbol] = useState('')
+  if (!r) return <div className="h-24 animate-pulse rounded-2xl bg-surface-2" />
+  const submit = () => {
+    const s = symbol.trim().toUpperCase()
+    if (!s) return
+    ask.mutate(
+      { symbol: s },
+      {
+        onSuccess: (res) => {
+          haptic(10)
+          setSymbol('')
+          toast.success(res.added.length ? `${res.stock}: ${res.added.length} tasks added, first in line` : `${res.stock} is already in the queue`)
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    )
+  }
+  const section = (title: string) => <p className="mb-1.5 mt-5 px-1 text-[13px] font-medium text-ink-2">{title}</p>
+  return (
+    <div>
+      <p className="text-[14px] leading-relaxed text-ink-2">
+        Kosh writes down the research your stocks need. Ask your agent to “work through Kosh’s research queue”: it takes each task, follows Kosh’s playbook, and Kosh checks
+        what it sends before keeping it.
+      </p>
+      <div className="mt-4 flex gap-2">
+        <TextInput
+          placeholder="NSE symbol, like TATAELXSI"
+          value={symbol}
+          autoCapitalize="characters"
+          onChange={(e) => setSymbol(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && submit()}
+        />
+        <Button loading={ask.isPending} onClick={submit}>
+          Research
+        </Button>
+      </div>
+
+      {section(r.open.length ? `Queue · ${r.open.length}` : 'Queue')}
+      {r.open.length === 0 && <p className="px-1 text-[13px] text-ink-3">Nothing waiting. Kosh adds tasks each evening and when results are filed.</p>}
+      <div className="space-y-1.5">
+        {r.open.slice(0, 30).map((t) => (
+          <div key={t.id} className="flex items-start gap-2 rounded-2xl bg-surface-2 px-3.5 py-2.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-semibold">
+                {assetLabel(t.asset)} <span className="font-normal text-ink-3">· {taskKinds[t.kind]}</span>
+              </p>
+              <p className="text-[13px] leading-snug text-ink-2">{t.why}</p>
+              {t.status === 'claimed' && t.claimedBy && <p className="text-[12px] text-accent">{t.claimedBy} is on it</p>}
+            </div>
+            <button
+              aria-label="Cancel this task"
+              className="press -mr-1 rounded-full p-1.5 text-ink-3"
+              onClick={() => cancel.mutate(t.id, { onError: (e) => toast.error(errorMessage(e)) })}
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {r.agents.length > 0 && section('Agents · last 90 days')}
+      <div className="space-y-1.5">
+        {r.agents.map((a) => {
+          const reasons = Object.entries(a.reasons)
+            .sort((x, y) => y[1] - x[1])
+            .map(([k, n]) => `${n} ${k}`)
+            .join(', ')
+          return (
+            <div key={a.agent} className="rounded-2xl bg-surface-2 px-3.5 py-2.5">
+              <p className="text-[14px] font-semibold">{a.agent}</p>
+              <p className="text-[13px] text-ink-2">
+                {a.accepted} done · {a.rejected} rejected{reasons ? ` (${reasons})` : ''} · {a.released} given back{a.expired ? ` · ${a.expired} timed out` : ''}
+              </p>
+              {a.listDisagree > 0 && <p className="text-[12px] text-ink-3">{a.listDisagree} of its figures disagreed with the Nifty500 Shariah list</p>}
+            </div>
+          )
+        })}
+      </div>
+
+      {r.events.length > 0 && section('Lately')}
+      <div className="space-y-1 px-1">
+        {r.events
+          .filter((e) => e.event !== 'renewed')
+          .slice(0, 15)
+          .map((e, i) => (
+            <p key={i} className="text-[13px] leading-snug text-ink-2">
+              <span className="text-ink-3">{ago(e.at)}</span> · {e.agent} {eventWords[e.event] ?? e.event} {taskKinds[e.kind]?.toLowerCase()} for {e.symbol}
+              {e.event === 'rejected' && e.reason ? ` (${e.reason})` : ''}
+            </p>
+          ))}
+      </div>
+
+      {r.uploads.length > 0 && section('Files agents sent')}
+      <div className="space-y-1.5">
+        {r.uploads.map((u) => (
+          <a
+            key={u.id}
+            href={`/api/invest/uploads/${u.id}/file`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="press flex items-center gap-3 rounded-2xl bg-surface-2 px-3.5 py-2.5"
+          >
+            <FileText className="size-5 shrink-0 text-ink-3" />
+            <span className="min-w-0">
+              <span className="block truncate text-[14px] font-medium">{u.about}</span>
+              <span className="block truncate text-[12px] text-ink-3">
+                {u.name} · {Math.max(1, Math.round(u.size / 1024))} KB · {u.agent}
+              </span>
+            </span>
+          </a>
+        ))}
+      </div>
     </div>
   )
 }

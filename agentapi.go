@@ -31,6 +31,7 @@ func (a *api) agentEntry(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "This Kosh link isn't valid any more. Ask the person to connect you again from Kosh → Settings → AI agents.\n")
 		return
 	}
+	c.base = baseURL(r)
 	name := r.PathValue("tool")
 	switch {
 	case name == "" || name == "instructions":
@@ -144,6 +145,15 @@ func (a *api) agentInstructions(r *http.Request, c agentCaller) string {
 			fmt.Fprintf(&b, "- `%s` (%s%s): %s.%s\n", p.name, p.kind, req, strings.TrimSuffix(p.about, "."), enum)
 		}
 		b.WriteString("\n")
+	}
+	if c.can(secInvest) {
+		b.WriteString("## Research\n\nKosh keeps a queue of research on their stocks. When they ask you to do Kosh's research (or \"work through the queue\"):\n\n" +
+			researchSession(10) + "\n\nPlaybooks for each kind of task (the brief carries the right one): ")
+		var links []string
+		for _, k := range playbookKinds() {
+			links = append(links, "`"+base+"/get_playbook?kind="+k+"`")
+		}
+		b.WriteString(strings.Join(links, ", ") + ".\n\n")
 	}
 	if !c.seesAll() {
 		return b.String()

@@ -160,6 +160,9 @@ func newServer(db *sql.DB) http.Handler {
 	// The Zerodha login is page navigation, checked by session and state.
 	mux.HandleFunc("GET /api/invest/kite/start", a.startKite)
 	mux.HandleFunc("GET /api/invest/kite/callback", a.kiteCallback)
+	// Agents' source files: the one-time token is the key.
+	mux.HandleFunc("PUT /api/invest/uploads/{token}", a.receiveUpload)
+	mux.HandleFunc("POST /api/invest/uploads/{token}", a.receiveUpload)
 
 	// Reminders: Web Push to phones, and a calendar feed (no session: the
 	// calendar app has only the link).

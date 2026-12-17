@@ -134,7 +134,17 @@ export type ShariahStatus = ShariahBrief & {
   index: { name: string; asOf: string; member: boolean; industry?: string } | null
   tasis: ScreenResult | null
   aaoifi: ScreenResult | null
-  figures: { id: number; periodEnd: string; basis: string; figures: Record<string, Figure>; by: string; note: string; at: string } | null
+  figures: {
+    id: number
+    periodEnd: string
+    basis: string
+    figures: Record<string, Figure>
+    by: string
+    note: string
+    at: string
+    checked?: 'pending' | 'agreed' | 'disagreed'
+    checkNote?: string
+  } | null
   business: { id: number; verdict: string; summary: string; sources: string[]; by: string; at: string } | null
   purify: number | null
   disagreement?: string
@@ -160,10 +170,91 @@ export type StockView = {
   listing: { symbol: string; name: string; series: string; exchange: string; lastOn: string } | null
   indicators: Indicators | null
   shariah: ShariahStatus | null
-  versions: { id: number; periodEnd: string; basis: string; by: string; at: string }[]
+  versions: { id: number; periodEnd: string; basis: string; by: string; at: string; checked?: string }[]
   held: Holding | null
   watched: boolean
   chart: { d: string; p: number }[]
+  notes: ResearchNote[]
+  tasks: ResearchTask[]
+}
+
+// ---- Research: tasks for agents, their notes, and how each agent does ----
+
+export type TaskKind = 'fundamentals' | 'business_activity' | 'verify' | 'results_review' | 'news_scan' | 'thesis'
+
+export const taskKinds: Record<TaskKind, string> = {
+  fundamentals: 'Figures',
+  business_activity: 'Business review',
+  verify: 'Second reading',
+  results_review: 'Results review',
+  news_scan: 'News scan',
+  thesis: 'Thesis',
+}
+
+export type ResearchTask = {
+  id: number
+  asset: Asset
+  kind: TaskKind
+  why: string
+  priority: number
+  status: 'open' | 'claimed' | 'accepted' | 'cancelled'
+  needs: string
+  periodEnd?: string
+  claimedBy?: string
+  leaseUntil?: string
+  attempts: number
+  result?: string
+  createdBy: string
+  createdAt: string
+  doneAt?: string
+}
+
+export type NewsEvent = { date: string; headline: string; source: string; impact: 'positive' | 'negative' | 'neutral'; shariah: boolean }
+export type ThesisCheck = { condition: string; hit: boolean; why: string }
+
+export type ResearchNote = {
+  id: number
+  kind: TaskKind
+  summary: string
+  body: { sell_if?: string[]; risks?: string[]; events?: NewsEvent[]; changes?: string[]; thesis_check?: ThesisCheck[]; period_end?: string }
+  sources: string[]
+  by: string
+  playbook: string
+  at: string
+}
+
+export type AgentQuality = {
+  agent: string
+  claimed: number
+  accepted: number
+  rejected: number
+  released: number
+  expired: number
+  reasons: Record<string, number>
+  listDisagree: number
+  lastAt: string
+}
+
+export type TaskEvent = { taskId: number; kind: TaskKind; symbol: string; agent: string; event: string; reason: string; detail: string; at: string }
+
+export type ResearchUpload = { id: number; taskId: number | null; agent: string; about: string; name: string; type: string; size: number; at: string }
+
+export type Research = { open: ResearchTask[]; done: ResearchTask[]; events: TaskEvent[]; agents: AgentQuality[]; uploads: ResearchUpload[] }
+
+export function useResearch(enabled = true) {
+  return useQuery({ queryKey: ['invest', 'research'], queryFn: () => api<Research>('GET', '/api/invest/research'), enabled })
+}
+
+export function useRequestResearch() {
+  return useMutation({
+    mutationFn: (body: { symbol?: string; assetId?: number; kinds?: TaskKind[] }) =>
+      api<{ assetId: number; stock: string; tasks: number[]; added: TaskKind[] }>('POST', '/api/invest/research', body),
+    onSuccess: refresh,
+  })
+}
+
+export function useCancelTask() {
+  return useMutation({ mutationFn: (id: number) => api('POST', `/api/invest/research/tasks/${id}/cancel`), onSuccess: refresh })
 }
 
 export type IndexLists = {

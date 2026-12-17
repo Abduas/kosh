@@ -36,6 +36,8 @@ type agentCaller struct {
 	scope  string // "read" or "write"
 	// sections it may see (agent_sections.go); nil is everything.
 	sections []string
+	// base is Kosh's own address as the agent reached it, for links.
+	base string
 }
 
 type agentTool struct {

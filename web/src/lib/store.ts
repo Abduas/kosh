@@ -164,6 +164,7 @@ export type InvestSheet =
   | { kind: 'watch' }
   | { kind: 'stock'; assetId: number; label: string }
   | { kind: 'shariah-list' }
+  | { kind: 'research' }
 
 export const investSheet = createStore<{ sheet: InvestSheet | null; key: number }>({ sheet: null, key: 0 })
 

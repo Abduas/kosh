@@ -27,6 +27,11 @@ var jobs = map[string]func(ctx context.Context, db *sql.DB) (string, error){
 	// then the Shariah check of everyone's stocks (invest_market.go).
 	// Schedule: CRON_TZ=Asia/Kolkata 30 19 * * 1-5
 	"invest-market": investMarket,
+	// NSE's announcements: results filed for stocks someone holds or watches
+	// become research tasks (invest_filings.go). The feed holds about ten
+	// hours, so hourly through the day.
+	// Schedule: CRON_TZ=Asia/Kolkata 5 7-23 * * *
+	"invest-filings": investFilings,
 }
 
 // cleanupSessions deletes expired sign-ins. Suggested schedule: daily.

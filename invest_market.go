@@ -715,6 +715,8 @@ func investMarket(ctx context.Context, db *sql.DB) (string, error) {
 	checkCtx, cancel2 := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel2()
 	note(checkShariahAll(checkCtx, db))
+	// Then what needs researching (invest_research.go).
+	note(planResearchAll(checkCtx, db))
 	text := strings.Join(out, "\n")
 	if len(errs) > 0 {
 		return text, fmt.Errorf("%s\n%w", text, errors.Join(errs...))

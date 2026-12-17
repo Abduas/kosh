@@ -174,11 +174,11 @@ func (x investAsset) label() string {
 
 type holding struct {
 	investAsset
-	Broker   string  `json:"broker"`
-	Qty      float64 `json:"qty"`
-	Cost     int64   `json:"cost"`
-	Value    *int64  `json:"value"`
-	PricedOn *string `json:"pricedOn"`
+	Broker   string        `json:"broker"`
+	Qty      float64       `json:"qty"`
+	Cost     int64         `json:"cost"`
+	Value    *int64        `json:"value"`
+	PricedOn *string       `json:"pricedOn"`
 	Shariah  *shariahBrief `json:"shariah,omitempty"`
 	qtyMilli int64
 }

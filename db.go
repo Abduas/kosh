@@ -770,6 +770,104 @@ var migrations = []string{
 		checked_at TEXT NOT NULL,
 		PRIMARY KEY (user_id, asset_id)
 	);`,
+	// Invest, part four: the research queue (invest_research.go). Tasks are
+	// work orders for agents; events are the audit trail; notes are
+	// opinions (results reviews, news, theses), kept apart from the figures.
+	// A second reading of figures links to the first (reading_of).
+	`ALTER TABLE agent_connections ADD COLUMN capabilities TEXT;
+	ALTER TABLE invest_fundamentals ADD COLUMN connection_id INTEGER;
+	ALTER TABLE invest_fundamentals ADD COLUMN reading_of INTEGER;
+	ALTER TABLE invest_fundamentals ADD COLUMN checked TEXT NOT NULL DEFAULT '';
+	ALTER TABLE invest_fundamentals ADD COLUMN check_note TEXT NOT NULL DEFAULT '';
+	ALTER TABLE invest_fundamentals ADD COLUMN playbook TEXT NOT NULL DEFAULT '';
+	ALTER TABLE invest_business ADD COLUMN connection_id INTEGER;
+	ALTER TABLE invest_business ADD COLUMN playbook TEXT NOT NULL DEFAULT '';
+
+	CREATE TABLE invest_tasks (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		kind TEXT NOT NULL,
+		why TEXT NOT NULL,
+		priority INTEGER NOT NULL,
+		status TEXT NOT NULL DEFAULT 'open',
+		needs TEXT NOT NULL DEFAULT '',
+		ref_id INTEGER,
+		period_end TEXT,
+		claimed_by INTEGER,
+		claimed_name TEXT NOT NULL DEFAULT '',
+		lease_until TEXT,
+		attempts INTEGER NOT NULL DEFAULT 0,
+		result TEXT NOT NULL DEFAULT '',
+		playbook TEXT NOT NULL DEFAULT '',
+		created_by TEXT NOT NULL DEFAULT 'kosh',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		done_at TEXT
+	);
+	CREATE INDEX invest_tasks_queue ON invest_tasks(user_id, status, priority);
+	CREATE UNIQUE INDEX invest_tasks_one_open ON invest_tasks(user_id, asset_id, kind) WHERE status IN ('open', 'claimed');
+
+	CREATE TABLE invest_task_events (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		task_id INTEGER NOT NULL REFERENCES invest_tasks(id) ON DELETE CASCADE,
+		connection_id INTEGER,
+		agent TEXT NOT NULL DEFAULT '',
+		event TEXT NOT NULL,
+		reason TEXT NOT NULL DEFAULT '',
+		detail TEXT NOT NULL DEFAULT '',
+		at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_task_events_user ON invest_task_events(user_id, at);
+	CREATE INDEX invest_task_events_task ON invest_task_events(task_id);
+
+	CREATE TABLE invest_notes (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		kind TEXT NOT NULL,
+		summary TEXT NOT NULL,
+		body TEXT NOT NULL DEFAULT '{}',
+		sources TEXT NOT NULL DEFAULT '[]',
+		task_id INTEGER,
+		connection_id INTEGER,
+		submitted_by TEXT NOT NULL DEFAULT '',
+		playbook TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_notes_asset ON invest_notes(user_id, asset_id, kind);
+
+	CREATE TABLE invest_filings (
+		id INTEGER PRIMARY KEY,
+		symbol TEXT NOT NULL,
+		company TEXT NOT NULL DEFAULT '',
+		subject TEXT NOT NULL DEFAULT '',
+		about TEXT NOT NULL DEFAULT '',
+		link TEXT NOT NULL UNIQUE,
+		results INTEGER NOT NULL DEFAULT 0,
+		published TEXT NOT NULL,
+		seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_filings_symbol ON invest_filings(symbol, published);
+
+	CREATE TABLE invest_uploads (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		token_hash TEXT NOT NULL UNIQUE,
+		task_id INTEGER REFERENCES invest_tasks(id) ON DELETE SET NULL,
+		connection_id INTEGER,
+		agent TEXT NOT NULL DEFAULT '',
+		about TEXT NOT NULL DEFAULT '',
+		expires_at TEXT NOT NULL,
+		file_key TEXT,
+		file_name TEXT NOT NULL DEFAULT '',
+		file_type TEXT NOT NULL DEFAULT '',
+		file_size INTEGER NOT NULL DEFAULT 0,
+		sha256 TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		uploaded_at TEXT
+	);
+	CREATE INDEX invest_uploads_user ON invest_uploads(user_id, task_id);`,
 }
 
 func migrate(db *sql.DB) error {

@@ -209,7 +209,7 @@ func toolGetStock(ctx context.Context, a *api, c agentCaller, args map[string]an
 		return nil, err
 	}
 	out := map[string]any{"asset": v.Asset, "listing": v.Listing, "price": v.Indicators, "watched": v.Watched, "held": nil,
-		"needs": stockNeeds(v, idx), "versions": v.Versions,
+		"needs": stockNeeds(v, idx), "versions": v.Versions, "research": v.Notes, "openTasks": len(v.Tasks),
 		"note": "Prices in rupees; figures in ₹ crore. The verdict uses TASIS (Nifty's Shariah screen) by default, with AAOIFI alongside; purify is the percent of dividends to give away. It's not a fatwa."}
 	if v.Held != nil {
 		out["held"] = holdingForAgent(*v.Held)

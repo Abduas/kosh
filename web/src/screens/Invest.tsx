@@ -6,7 +6,7 @@ import { UnwatchButton, VerdictBadge } from '../components/InvestForms'
 import { BigAmount } from '../components/Money'
 import { Button, Card, EmptyState, Glyph, IconButton, ProgressBar, SectionTitle, Skeleton, cn } from '../components/ui'
 import { money, shortDate } from '../lib/format'
-import { assetKinds, assetLabel, daysWords, grams, metalIcon, purityLabel, units, useHoldings, useIndexLists, useInvest, type Invest, type Metal } from '../lib/invest'
+import { assetKinds, assetLabel, daysWords, grams, metalIcon, purityLabel, units, useHoldings, useIndexLists, useInvest, useResearch, type Invest, type Metal } from '../lib/invest'
 import { haptic } from '../lib/look'
 import { clearParam, navigate, useLocation } from '../lib/router'
 import { openInvestSheet } from '../lib/store'
@@ -570,6 +570,7 @@ export function InvestHoldings() {
           )}
           <AddRow label="Watch a stock or fund" onClick={() => openInvestSheet({ kind: 'watch' })} />
           <ShariahListCard />
+          <ResearchCard />
           <div className="mt-2 flex justify-center">
             <button onClick={() => openInvestSheet({ kind: 'tradebook' })} className="press text-[13px] font-medium text-ink-3 underline-offset-2 hover:underline">
               Import a Zerodha tradebook
@@ -578,6 +579,30 @@ export function InvestHoldings() {
         </>
       )}
     </div>
+  )
+}
+
+function ResearchCard() {
+  const r = useResearch().data
+  if (!r) return null
+  const working = r.open.filter((t) => t.status === 'claimed')
+  const last = r.events.find((e) => e.event === 'accepted')
+  const line = [
+    r.open.length ? `${r.open.length} ${r.open.length === 1 ? 'task' : 'tasks'} waiting` : 'Nothing waiting',
+    working.length > 0 && `${working[0].claimedBy} working`,
+    !working.length && last && `${last.agent} last finished ${shortDate(last.at.slice(0, 10))}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <Card className="mt-3 flex items-center gap-3 px-4 py-3.5">
+      <Glyph icon="🔎" color="#6366F1" />
+      <button className="press min-w-0 flex-1 text-left" onClick={() => openInvestSheet({ kind: 'research' })}>
+        <p className="text-[15px] font-semibold">Research by your agents</p>
+        <p className="truncate text-[13px] text-ink-3">{line}</p>
+      </button>
+      <ChevronRight className="size-4 text-ink-3" />
+    </Card>
   )
 }
 

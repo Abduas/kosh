@@ -462,4 +462,4 @@ var investRoutes = append([]koshRoute{
 	{"PATCH /api/invest/goals/{id}", func(a *api) authedHandler { return a.updateGoal }},
 	{"DELETE /api/invest/goals/{id}", func(a *api) authedHandler { return a.deleteGoal }},
 	{"POST /api/invest/zakat/pay", func(a *api) authedHandler { return a.payZakat }},
-}, append(holdingRoutes, screenRoutes...)...)
+}, append(append(holdingRoutes, screenRoutes...), researchRoutes...)...)
