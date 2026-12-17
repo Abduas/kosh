@@ -462,6 +462,8 @@ func decide(s *shariahStatus, x investAsset, idx indexes, isin string, inParent 
 		set(verdictDoubtful, "Not on the Nifty500 Shariah list of "+fmtDay(idx.shariahAsOf)+", but the Nifty 500 has changed since; a newer list will tell.")
 	case b != nil && b.Verdict == "doubtful":
 		set(verdictDoubtful, "Its business is doubtful: "+b.Summary)
+	case isin == "" && x.Symbol != "":
+		set(verdictUnknown, "Kosh hasn't matched "+x.Symbol+" to its ISIN yet; the evening price job does that, if it's an NSE symbol.")
 	case isin == "":
 		set(verdictUnknown, "Kosh needs its ISIN or NSE symbol to check it.")
 	case inParent:

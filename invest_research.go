@@ -129,7 +129,7 @@ func logTaskEvent(ctx context.Context, db queryExecRower, uid, taskID int64, c *
 	if c != nil {
 		conn, agent = c.connID, c.name
 		if c.connID == 0 {
-			conn, agent = nil, "You"
+			conn, agent = nil, cmpOr(c.name, "You")
 		}
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO invest_task_events (user_id, task_id, connection_id, agent, event, reason, detail) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -182,7 +182,11 @@ func openTask(ctx context.Context, db *sql.DB, uid int64, s taskSpec) (int64, bo
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
 		id, _ := res.LastInsertId()
-		return id, true, logTaskEvent(ctx, db, uid, id, nil, "created", "", s.why)
+		var by *agentCaller
+		if s.createdBy != "kosh" {
+			by = &agentCaller{name: s.createdBy}
+		}
+		return id, true, logTaskEvent(ctx, db, uid, id, by, "created", "", s.why)
 	}
 	var id int64
 	err = db.QueryRowContext(ctx, `SELECT id FROM invest_tasks WHERE user_id = ? AND asset_id = ? AND kind = ? AND status IN ('open', 'claimed')`, uid, s.assetID, s.kind).Scan(&id)
@@ -650,6 +654,9 @@ func (a *api) submit(ctx context.Context, c agentCaller, id int64, out map[strin
 		msg := saveErr.Error()
 		a.db.ExecContext(ctx, `UPDATE invest_tasks SET attempts = attempts + 1 WHERE id = ?`, id)
 		logTaskEvent(ctx, a.db, c.uid, id, &c, "rejected", rejectReason(msg), msg)
+		if !strings.HasSuffix(msg, ".") {
+			msg += "."
+		}
 		return res, errTool(msg + " The task stays yours until " + *t.LeaseUntil + " (renew_task for longer).")
 	}
 	result := fmt.Sprintf("%s #%d", t.Kind, res.Saved)
@@ -1373,7 +1380,7 @@ func (a *api) requestResearch(ctx context.Context, uid int64, in researchRequest
 	}
 	why := strings.TrimSpace(in.Why)
 	if why == "" {
-		why = "Asked for"
+		why = "You asked for it"
 	}
 	who := cmpOr(strings.TrimSpace(in.By), "You")
 	fy := latestFY(reminderToday())

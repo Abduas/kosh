@@ -914,7 +914,7 @@ function StockResearch({ assetId, notes, tasks }: { assetId: number; notes: Rese
 }
 
 const eventWords: Record<string, string> = {
-  created: 'opened',
+  created: 'asked for',
   claimed: 'took',
   renewed: 'kept',
   released: 'gave back',
@@ -1001,7 +1001,14 @@ function ResearchPanel() {
             <div key={a.agent} className="rounded-2xl bg-surface-2 px-3.5 py-2.5">
               <p className="text-[14px] font-semibold">{a.agent}</p>
               <p className="text-[13px] text-ink-2">
-                {a.accepted} done · {a.rejected} rejected{reasons ? ` (${reasons})` : ''} · {a.released} given back{a.expired ? ` · ${a.expired} timed out` : ''}
+                {[
+                  `${a.accepted} done`,
+                  a.rejected > 0 && `${a.rejected} sent back${reasons ? ` (${reasons})` : ''}`,
+                  a.released > 0 && `${a.released} given back`,
+                  a.expired > 0 && `${a.expired} timed out`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
               {a.listDisagree > 0 && <p className="text-[12px] text-ink-3">{a.listDisagree} of its figures disagreed with the Nifty500 Shariah list</p>}
             </div>
@@ -1016,8 +1023,10 @@ function ResearchPanel() {
           .slice(0, 15)
           .map((e, i) => (
             <p key={i} className="text-[13px] leading-snug text-ink-2">
-              <span className="text-ink-3">{ago(e.at)}</span> · {e.agent} {eventWords[e.event] ?? e.event} {taskKinds[e.kind]?.toLowerCase()} for {e.symbol}
-              {e.event === 'rejected' && e.reason ? ` (${e.reason})` : ''}
+              <span className="text-ink-3">{ago(e.at)}</span> ·{' '}
+              {e.event === 'rejected'
+                ? `Kosh sent back ${e.agent}’s ${taskKinds[e.kind]?.toLowerCase()} for ${e.symbol}${e.reason ? ` (${e.reason})` : ''}`
+                : `${e.agent} ${eventWords[e.event] ?? e.event} ${taskKinds[e.kind]?.toLowerCase()} for ${e.symbol}`}
             </p>
           ))}
       </div>
