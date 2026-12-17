@@ -885,6 +885,33 @@ var migrations = []string{
 		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 	);
 	CREATE INDEX invest_dividends_user ON invest_dividends(user_id, received_on);`,
+	// Invest, part six: figures Kosh read itself from an uploaded Screener
+	// export; how a reading compared with that file; readings the owner
+	// checked by hand (the golden set) and agents' trials against them;
+	// and a zakat choice per holding.
+	`ALTER TABLE invest_uploads ADD COLUMN extracted TEXT;
+	ALTER TABLE invest_fundamentals ADD COLUMN file_check TEXT NOT NULL DEFAULT '';
+	ALTER TABLE invest_fundamentals ADD COLUMN golden INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE invest_trials (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		connection_id INTEGER NOT NULL,
+		agent TEXT NOT NULL DEFAULT '',
+		playbook TEXT NOT NULL,
+		fundamentals_id INTEGER NOT NULL,
+		task_id INTEGER,
+		passed INTEGER,
+		detail TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+		done_at TEXT
+	);
+	CREATE INDEX invest_trials_conn ON invest_trials(user_id, connection_id, playbook);
+	CREATE TABLE invest_asset_prefs (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		zakat TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (user_id, asset_id)
+	);`,
 }
 
 func migrate(db *sql.DB) error {

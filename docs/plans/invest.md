@@ -1,6 +1,6 @@
 # Invest module plan
 
-Status: phases 0 to 3 built 2026-12-16; phases 4 and 5 built 2026-12-17.
+Status: phases 0 to 3 built 2026-12-16; phases 4 to 6 built 2026-12-17.
 
 ## Goal
 
@@ -258,6 +258,13 @@ Then the **two-source rule:** if a TASIS ratio lands within 2 points of its limi
 - **Settings → Invest:** plan, zakat, the Shariah method, the Nifty500 list, dividends, research and Zerodha.
 - The Plan tab's Shares & funds tile says how many holdings are halal, or how many need a look.
 
+### Phase 6 · Screener's export, the golden set and zakat per holding (built 2026-12-17)
+
+- **Screener's export, read by Kosh.** An `.xlsx` upload is parsed (a small reader in `screener_export.go`, no library): the "Data Sheet" is read by row labels, never cell positions: the balance sheet (Total, Borrowings, Receivables, Inventory, Cash & Bank, No. of Equity Shares) and the yearly P&L (Sales + Other Income as total income), in crore, dates as Excel days. Interest income isn't in the export. On `submit_task` with the upload in `files`, Kosh compares: figures whose source is screener.in must match within 1% (total assets, receivables, inventories, cash, shares; a typo or unit slip is sent back); figures from the annual report, and debt and income (Screener's borrowings include leases), are only compared, and the result is kept beside the reading (`file_check`). Without a bucket, an export can still be sent: Kosh keeps the figures it read, not the file.
+- **Golden set.** The owner marks a reading "checked against the annual report" on the stock page (it then counts as agreed). Before figures or second-reading work, each agent does a `trial`: Kosh opens a task for one golden company, claimed by that agent, whose brief names the year and figures but never the values. A match (the usual 1% rule, every figure the owner has) opens figures work for that fundamentals playbook version; a miss gets one more trial on another golden company, and two misses (or none left) close figures work to it on that version. The agent is told which figures were off, never the owner's numbers. A golden reading an agent sent itself can't test it; a cancelled trial doesn't count. The Research sheet lists trials.
+- **Zakat per holding:** on a stock's page, "Your plan", "Held long" (the zakatable share) or "Trading" (full value), in `invest_asset_prefs`.
+- Fundamentals playbook v3 explains the export and trials.
+
 ### Later
 
 FinEdge or another fundamentals API, fund look-through, and other brokers.
@@ -268,6 +275,5 @@ FinEdge or another fundamentals API, fund look-through, and other brokers.
 
 ## Still open
 
-- Zakat per holding: the zakatable share suits shares held long term; shares bought to trade are zakatable at full value. One choice for all holdings for now.
 - Which gold-rate source is reachable from the server.
-- Whether Screener's Excel export layout is stable enough for Kosh to parse.
+- Screener's export layout is read from public descriptions and a test workbook built to match; confirm it on a real export (upload one through an agent and look at the Research sheet).

@@ -173,7 +173,11 @@ type fundRecord struct {
 	Checked   string `json:"checked,omitempty"`
 	CheckNote string `json:"checkNote,omitempty"`
 	ReadingOf *int64 `json:"readingOf,omitempty"`
-	connID    *int64
+	// How it compared with a Screener export sent with it.
+	FileCheck string `json:"fileCheck,omitempty"`
+	// The owner checked it by hand: one of the golden set.
+	Golden bool `json:"golden,omitempty"`
+	connID *int64
 }
 
 type businessSegment struct {
@@ -279,7 +283,7 @@ func (a *api) latestFigures(ctx context.Context, uid int64, ids []int64) (map[in
 		return out, nil
 	}
 	in, args := idList(ids)
-	rows, err := a.db.QueryContext(ctx, `SELECT id, asset_id, period_end, basis, figures, submitted_by, note, created_at, checked, check_note, reading_of, connection_id
+	rows, err := a.db.QueryContext(ctx, `SELECT id, asset_id, period_end, basis, figures, submitted_by, note, created_at, checked, check_note, reading_of, connection_id, file_check, golden
 		FROM invest_fundamentals WHERE user_id = ? AND asset_id IN (`+in+`) ORDER BY asset_id, period_end DESC, basis = 'consolidated' DESC, id DESC`, append([]any{uid}, args...)...)
 	if err != nil {
 		return nil, err
@@ -288,7 +292,7 @@ func (a *api) latestFigures(ctx context.Context, uid int64, ids []int64) (map[in
 	for rows.Next() {
 		var x fundRecord
 		var raw string
-		if err := rows.Scan(&x.ID, &x.AssetID, &x.PeriodEnd, &x.Basis, &raw, &x.By, &x.Note, &x.At, &x.Checked, &x.CheckNote, &x.ReadingOf, &x.connID); err != nil {
+		if err := rows.Scan(&x.ID, &x.AssetID, &x.PeriodEnd, &x.Basis, &raw, &x.By, &x.Note, &x.At, &x.Checked, &x.CheckNote, &x.ReadingOf, &x.connID, &x.FileCheck, &x.Golden); err != nil {
 			return nil, err
 		}
 		if out[x.AssetID] != nil {
@@ -501,7 +505,11 @@ func decide(s *shariahStatus, x investAsset, idx indexes, isin string, inParent 
 		case checkPending:
 			s.Reason += " The figures are close to a limit, so a second reading from another source is on its way."
 		case checkAgreed:
-			s.Reason += " Two independent readings of the figures agree."
+			if f.Golden {
+				s.Reason += " You checked the figures against the accounts yourself."
+			} else {
+				s.Reason += " Two independent readings of the figures agree."
+			}
 		}
 	}
 	if s.Figures != nil && s.Figures.PeriodEnd < reminderToday().AddDate(0, -18, 0).Format(dateLayout) {
@@ -742,6 +750,8 @@ type stockView struct {
 	Tasks []researchTask `json:"tasks"`
 	// Dividends received from it, with the share to give away.
 	Dividends []dividend `json:"dividends"`
+	// How it counts for zakat: "" (the plan's choice), long or trade.
+	ZakatAs string `json:"zakatAs"`
 }
 
 type listingView struct {
@@ -828,6 +838,7 @@ func (a *api) stock(ctx context.Context, uid int64, x investAsset) (stockView, e
 		if out.Dividends, err = a.dividendsFor(ctx, uid, x.ID); err != nil {
 			return out, err
 		}
+		a.db.QueryRowContext(ctx, `SELECT zakat FROM invest_asset_prefs WHERE user_id = ? AND asset_id = ?`, uid, x.ID).Scan(&out.ZakatAs)
 	}
 	held, err := a.loadHoldings(ctx, uid)
 	if err != nil {
@@ -1009,6 +1020,9 @@ type submitMeta struct {
 	connID    int64
 	playbook  string
 	readingOf int64
+	// check, when set, sees the figures before they're saved: it returns
+	// a note to keep with them, or an error that sends them back.
+	check func(figures) (string, error)
 }
 
 // POST /api/invest/fundamentals: one year's figures for a stock, each with
@@ -1056,6 +1070,12 @@ func (a *api) saveFundamentals(ctx context.Context, uid int64, in fundamentalsIn
 	if len(problems) > 0 {
 		return res, errValidation("Not saved. Fix these and send again: " + strings.Join(problems, "; ") + ".")
 	}
+	var fileCheck string
+	if meta.check != nil {
+		if fileCheck, err = meta.check(fig); err != nil {
+			return res, err
+		}
+	}
 	raw, _ := json.Marshal(fig)
 	var conn, readingOf any
 	if meta.connID != 0 {
@@ -1064,10 +1084,10 @@ func (a *api) saveFundamentals(ctx context.Context, uid int64, in fundamentalsIn
 	if meta.readingOf != 0 {
 		readingOf = meta.readingOf
 	}
-	err = a.db.QueryRowContext(ctx, `INSERT INTO invest_fundamentals (user_id, asset_id, period_end, basis, figures, submitted_by, note, connection_id, reading_of, playbook)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+	err = a.db.QueryRowContext(ctx, `INSERT INTO invest_fundamentals (user_id, asset_id, period_end, basis, figures, submitted_by, note, connection_id, reading_of, playbook, file_check)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		uid, id, in.PeriodEnd, in.Basis, string(raw), truncateRunes(cmpOr(strings.TrimSpace(in.By), "You"), 60), truncateRunes(strings.TrimSpace(in.Note), 1000),
-		conn, readingOf, meta.playbook).Scan(&res.ID)
+		conn, readingOf, meta.playbook, truncateRunes(fileCheck, 1000)).Scan(&res.ID)
 	if err != nil {
 		return res, err
 	}

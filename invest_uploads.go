@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +26,8 @@ import (
 // hour.
 
 const maxResearchFile = 50 << 20
+
+const maxWorkbook = 20 << 20
 
 var researchFileTypes = map[string]string{
 	"application/pdf": ".pdf",
@@ -49,9 +53,6 @@ type researchUpload struct {
 
 // newUploadLink makes a one-time upload link for an agent.
 func (a *api) newUploadLink(ctx context.Context, c agentCaller, taskID int64, about string) (map[string]any, error) {
-	if fileBucket() == nil {
-		return nil, errTool("File storage isn't set up on this Kosh, so files can't be kept. Give the links you read instead.")
-	}
 	about = strings.TrimSpace(about)
 	if len([]rune(about)) < 5 {
 		return nil, errTool("Say what the file is in about, like \"TCS annual report 2025-26\"")
@@ -76,13 +77,18 @@ func (a *api) newUploadLink(ctx context.Context, c agentCaller, taskID int64, ab
 		return nil, err
 	}
 	link := c.base + "/api/invest/uploads/" + token
-	return map[string]any{
+	out := map[string]any{
 		"uploadId": id,
 		"url":      link,
 		"expires":  expires,
 		"how": fmt.Sprintf("PUT the file's bytes to the url with its Content-Type, and its name in ?name=, like: curl -T report.pdf -H 'Content-Type: application/pdf' '%s?name=report.pdf'. "+
 			"A form upload (POST, field \"file\") works too. PDF, Excel, CSV, HTML, PNG or JPEG, up to 50 MB; the link works once. Then list uploadId in submit_task's files.", link),
-	}, nil
+		"screener": "Screener's Export to Excel is read by Kosh itself: the figures you send are compared with the file's Data Sheet.",
+	}
+	if fileBucket() == nil {
+		out["storage"] = "File storage isn't set up on this Kosh: only Screener's Excel export can be sent, and Kosh keeps the figures it reads from it, not the file."
+	}
+	return out, nil
 }
 
 // PUT or POST /api/invest/uploads/{token}: no session; the token is the key.
@@ -90,10 +96,6 @@ func (a *api) receiveUpload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
 	b := fileBucket()
-	if b == nil {
-		writeError(w, http.StatusServiceUnavailable, "File storage isn't set up on this Kosh")
-		return
-	}
 	var id, uid int64
 	var key sql.NullString
 	var expires string
@@ -145,42 +147,91 @@ func (a *api) receiveUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnsupportedMediaType, "Send a PDF, Excel, CSV, HTML, PNG or JPEG file, with its Content-Type")
 		return
 	}
+	if b == nil && ext != ".xlsx" {
+		writeError(w, http.StatusServiceUnavailable, "File storage isn't set up on this Kosh: only Screener's Excel export can be sent (Kosh keeps the figures it reads, not the file)")
+		return
+	}
 	name = strings.TrimSpace(filepath.Base(name))
 	if name == "" || name == "." || name == "/" || utf8.RuneCountInString(name) > 120 {
 		name = "source" + ext
 	}
-	fileKey := "research/" + randomKey() + ext
-	hash := sha256.New()
-	counted := &countingReader{r: io.TeeReader(body, hash)}
-	if err := b.put(ctx, fileKey, ctype, counted); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) || counted.n > maxResearchFile {
-			writeError(w, http.StatusRequestEntityTooLarge, "That file is over 50 MB")
+	// An Excel workbook is read whole (Screener's are small): Kosh reads
+	// the figures in a Screener export itself.
+	var extracted any
+	var readNote string
+	if ext == ".xlsx" {
+		data, err := io.ReadAll(io.LimitReader(body, maxWorkbook+1))
+		if err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				writeError(w, http.StatusRequestEntityTooLarge, "That file is over 50 MB")
+				return
+			}
+			writeError(w, http.StatusBadRequest, "The upload broke off; send it again")
 			return
 		}
-		serverError(w, err)
-		return
+		if len(data) > maxWorkbook {
+			writeError(w, http.StatusRequestEntityTooLarge, "An Excel file can be up to 20 MB")
+			return
+		}
+		exp, err := parseScreenerExport(data)
+		switch {
+		case err != nil && b == nil:
+			writeError(w, http.StatusUnprocessableEntity, "Kosh couldn't read this as Screener's export: "+err.Error())
+			return
+		case exp == nil && b == nil:
+			writeError(w, http.StatusUnprocessableEntity, "This isn't Screener's export (it has no Data Sheet), and without file storage Kosh can't keep other files")
+			return
+		case err != nil:
+			readNote = "Kept, but Kosh couldn't read it as Screener's export: " + err.Error()
+		case exp != nil:
+			raw, _ := json.Marshal(exp)
+			extracted = string(raw)
+			readNote = fmt.Sprintf("Kosh read %d years from Screener's export of %s (%s to %s).", len(exp.Years), cmpOr(exp.Company, "the company"), exp.Years[0].PeriodEnd, exp.Years[len(exp.Years)-1].PeriodEnd)
+		}
+		body = bytes.NewReader(data)
+	}
+	hash := sha256.New()
+	counted := &countingReader{r: io.TeeReader(body, hash)}
+	fileKey := "" // stays empty when only the figures are kept
+	if b == nil {
+		io.Copy(io.Discard, counted)
+	} else {
+		fileKey = "research/" + randomKey() + ext
+		if err := b.put(ctx, fileKey, ctype, counted); err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) || counted.n > maxResearchFile {
+				writeError(w, http.StatusRequestEntityTooLarge, "That file is over 50 MB")
+				return
+			}
+			serverError(w, err)
+			return
+		}
 	}
 	if counted.n == 0 {
-		removeFiles([]string{fileKey})
+		dropKept(fileKey)
 		writeError(w, http.StatusBadRequest, "The file was empty")
 		return
 	}
 	sum := hex.EncodeToString(hash.Sum(nil))
-	res, err := a.db.ExecContext(ctx, `UPDATE invest_uploads SET file_key = ?, file_name = ?, file_type = ?, file_size = ?, sha256 = ?, uploaded_at = ?
-		WHERE id = ? AND file_key IS NULL`, fileKey, name, ctype, counted.n, sum, nowUTC(), id)
+	res, err := a.db.ExecContext(ctx, `UPDATE invest_uploads SET file_key = ?, file_name = ?, file_type = ?, file_size = ?, sha256 = ?, uploaded_at = ?, extracted = ?
+		WHERE id = ? AND file_key IS NULL`, fileKey, name, ctype, counted.n, sum, nowUTC(), extracted, id)
 	if err != nil {
-		removeFiles([]string{fileKey})
+		dropKept(fileKey)
 		serverError(w, err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		removeFiles([]string{fileKey})
+		dropKept(fileKey)
 		writeError(w, http.StatusGone, "This upload link was used already. Ask for a new one.")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"uploadId": id, "name": name, "size": counted.n, "sha256": sum,
-		"next": "List this uploadId in submit_task's files."})
+	out := map[string]any{"uploadId": id, "name": name, "size": counted.n, "sha256": sum,
+		"next": "List this uploadId in submit_task's files."}
+	if readNote != "" {
+		out["read"] = readNote
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 func (a *api) uploadsFor(ctx context.Context, uid int64) ([]researchUpload, error) {
@@ -210,6 +261,10 @@ func (a *api) openUpload(w http.ResponseWriter, r *http.Request, uid int64) {
 		return
 	}
 	b := fileBucket()
+	if key.Valid && key.String == "" {
+		writeError(w, http.StatusNotFound, "Kosh kept only the figures it read from this file, not the file")
+		return
+	}
 	if !key.Valid || b == nil {
 		writeError(w, http.StatusNotFound, "No file was uploaded")
 		return
@@ -233,4 +288,11 @@ func (a *api) openUpload(w http.ResponseWriter, r *http.Request, uid int64) {
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	}
 	io.Copy(w, body)
+}
+
+// dropKept removes a stored upload; an empty key was never stored.
+func dropKept(key string) {
+	if key != "" {
+		removeFiles([]string{key})
+	}
 }

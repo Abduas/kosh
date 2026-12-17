@@ -24,6 +24,9 @@ import {
   useRequestResearch,
   useResearch,
   useStock,
+  useMarkGolden,
+  useZakatAs,
+  type ZakatAs,
   useAddDividend,
   useDeleteDividend,
   useDividends,
@@ -788,7 +791,7 @@ export function StockPanel({ assetId, full }: { assetId: number; full?: boolean 
           <p className="mt-1.5 text-[12px] text-ink-3">
             {[
               sh.figures &&
-                `Figures for the year to ${shortDate(sh.figures.periodEnd)} (${sh.figures.basis}), from ${sh.figures.by}${sh.figures.checked === 'agreed' ? ', checked twice' : ''}`,
+                `Figures for the year to ${shortDate(sh.figures.periodEnd)} (${sh.figures.basis}), from ${sh.figures.by}${sh.figures.golden ? ', checked by you' : sh.figures.checked === 'agreed' ? ', checked twice' : ''}`,
               sh.business && `Business reviewed by ${sh.business.by}`,
               sh.index && `Nifty500 Shariah list of ${shortDate(sh.index.asOf)}`,
             ]
@@ -806,7 +809,7 @@ export function StockPanel({ assetId, full }: { assetId: number; full?: boolean 
         </div>
       )}
       {full && sh?.business && <BusinessCard b={sh.business} />}
-      {full && sh?.figures && <FiguresCard f={sh.figures} versions={v.versions} />}
+      {full && sh?.figures && <FiguresCard assetId={v.asset.id} f={sh.figures} versions={v.versions} />}
       {v.asset.kind === 'stock' && v.asset.id > 0 && <StockResearch assetId={v.asset.id} notes={v.notes} tasks={v.tasks} />}
 
       {ind ? (
@@ -859,9 +862,18 @@ function figureValue(key: string, paise: number) {
 
 const checkedWords = { pending: 'waiting for a second reading', agreed: 'a second reading agreed', disagreed: 'two readings disagree' } as const
 
-function FiguresCard({ f, versions }: { f: NonNullable<NonNullable<StockView['shariah']>['figures']>; versions: StockView['versions'] }) {
+function FiguresCard({ assetId, f, versions }: { assetId: number; f: NonNullable<NonNullable<StockView['shariah']>['figures']>; versions: StockView['versions'] }) {
   const keys = Object.keys(figureLabels).filter((k) => f.figures[k])
   const older = versions.filter((x) => x.id !== f.id)
+  const golden = useMarkGolden(assetId)
+  const mark = (on: boolean) =>
+    golden.mutate(
+      { id: f.id, golden: on },
+      {
+        onSuccess: () => toast.success(on ? 'Marked as checked by you: agents are tested on it' : 'No longer one of your checked readings'),
+        onError: (e) => toast.error(errorMessage(e)),
+      },
+    )
   return (
     <div>
       <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">
@@ -886,9 +898,45 @@ function FiguresCard({ f, versions }: { f: NonNullable<NonNullable<StockView['sh
       </div>
       <p className="mt-1 px-1 text-[12px] text-ink-3">
         From {f.by}, {ago(f.at)}
-        {f.checked && ` · ${checkedWords[f.checked]}`}
-        {f.checkNote && `: ${f.checkNote}`}
+        {f.golden ? ' · checked by you against the accounts' : f.checked && ` · ${checkedWords[f.checked]}${f.checkNote ? `: ${f.checkNote}` : ''}`}
         {older.length > 0 && ` · ${older.length} earlier ${older.length === 1 ? 'reading' : 'readings'} (${older.map((x) => `${shortDate(x.periodEnd)} by ${x.by}`).join(', ')})`}
+      </p>
+      {f.fileCheck && (
+        <p className={cn('mt-1 px-1 text-[12px] leading-snug', f.fileCheck.startsWith('differs') ? 'text-warn' : 'text-ink-3')}>
+          {f.fileCheck.charAt(0).toUpperCase() + f.fileCheck.slice(1)}.
+        </p>
+      )}
+      <button onClick={() => mark(!f.golden)} disabled={golden.isPending} className="press mt-1.5 px-1 text-left text-[13px] font-semibold text-accent">
+        {f.golden ? 'Not checked by me after all' : 'I checked these against the annual report'}
+      </button>
+      {!f.golden && <p className="px-1 text-[12px] leading-snug text-ink-3">Checked readings become tests: a new agent reads one, without seeing your numbers, before Kosh takes figures from it.</p>}
+    </div>
+  )
+}
+
+/** Whether a stock counts at its zakatable share or in full. */
+export function ZakatChoice({ assetId, value }: { assetId: number; value: ZakatAs }) {
+  const set = useZakatAs(assetId)
+  const plan = useInvest().data?.plan.stockZakat
+  return (
+    <div>
+      <p className="mb-2 px-1 text-[13px] font-medium text-ink-2">For zakat</p>
+      <Segmented
+        id={`zakat-as-${assetId}`}
+        value={value}
+        onChange={(v: ZakatAs) => set.mutate(v, { onError: (e) => toast.error(errorMessage(e)) })}
+        options={[
+          { value: '', label: 'Your plan' },
+          { value: 'long', label: 'Held long' },
+          { value: 'trade', label: 'Trading' },
+        ]}
+      />
+      <p className="mt-1.5 px-1 text-[12px] leading-snug text-ink-3">
+        {value === 'long'
+          ? 'Counts at the company’s zakatable assets per share, once Kosh has its figures.'
+          : value === 'trade'
+            ? 'Bought to sell: counts at its full market value.'
+            : `As your zakat settings say: ${plan === 'zakatable' ? 'its zakatable share' : 'full market value'}.`}
       </p>
     </div>
   )
@@ -1328,6 +1376,29 @@ function ResearchPanel() {
         })}
       </div>
 
+      {(r.trials.length > 0 || r.golden > 0) && section('Trials')}
+      {(r.trials.length > 0 || r.golden > 0) && (
+        <div className="space-y-1.5">
+          <p className="px-1 text-[12px] leading-snug text-ink-3">
+            {r.golden} {r.golden === 1 ? 'reading' : 'readings'} checked by you. Before figures work, each agent reads one without seeing your numbers, once per playbook version ({r.playbook}).
+          </p>
+          {r.trials.map((x, i) => (
+            <div key={i} className="rounded-2xl bg-surface-2 px-3.5 py-2.5">
+              <p className="flex items-center gap-2 text-[14px] font-semibold">
+                {x.agent} · {x.symbol}
+                <span className={cn('rounded-full px-2 py-0.5 text-[11px]', x.passed == null || x.stopped ? 'bg-surface-3 text-ink-2' : x.passed ? 'bg-pos/12 text-pos' : 'bg-neg/10 text-neg')}>
+                  {x.stopped ? 'Stopped' : x.passed == null ? 'Under way' : x.passed ? 'Passed' : 'Missed'}
+                </span>
+              </p>
+              <p className="text-[12px] text-ink-3">
+                {x.playbook} · {ago(x.doneAt ?? x.at)}
+                {x.passed === false && ` · ${x.detail}`}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
       {r.events.length > 0 && section('Lately')}
       <div className="space-y-1 px-1">
         {r.events
@@ -1338,7 +1409,9 @@ function ResearchPanel() {
               <span className="text-ink-3">{ago(e.at)}</span> ·{' '}
               {e.event === 'rejected'
                 ? `Kosh sent back ${e.agent}’s ${taskKinds[e.kind]?.toLowerCase()} for ${e.symbol}${e.reason ? ` (${e.reason})` : ''}`
-                : `${e.agent} ${eventWords[e.event] ?? e.event} ${taskKinds[e.kind]?.toLowerCase()} for ${e.symbol}`}
+                : e.kind === 'trial' && e.event === 'created'
+                  ? `Kosh set a trial reading of ${e.symbol}`
+                  : `${e.agent} ${eventWords[e.event] ?? e.event} ${taskKinds[e.kind]?.toLowerCase()} for ${e.symbol}`}
             </p>
           ))}
       </div>

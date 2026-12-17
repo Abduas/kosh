@@ -147,6 +147,8 @@ export type ShariahStatus = ShariahBrief & {
     at: string
     checked?: 'pending' | 'agreed' | 'disagreed'
     checkNote?: string
+    fileCheck?: string
+    golden?: boolean
   } | null
   business: {
     id: number
@@ -188,6 +190,7 @@ export type StockView = {
   notes: ResearchNote[]
   tasks: ResearchTask[]
   dividends: Dividend[]
+  zakatAs: ZakatAs
 }
 
 /** The figures Kosh takes from a company's accounts, as people say them. */
@@ -262,7 +265,7 @@ export function usePurify() {
 
 // ---- Research: tasks for agents, their notes, and how each agent does ----
 
-export type TaskKind = 'fundamentals' | 'business_activity' | 'verify' | 'results_review' | 'news_scan' | 'thesis'
+export type TaskKind = 'fundamentals' | 'business_activity' | 'verify' | 'results_review' | 'news_scan' | 'thesis' | 'trial'
 
 export const taskKinds: Record<TaskKind, string> = {
   fundamentals: 'Figures',
@@ -271,6 +274,7 @@ export const taskKinds: Record<TaskKind, string> = {
   results_review: 'Results review',
   news_scan: 'News scan',
   thesis: 'Thesis',
+  trial: 'Trial reading',
 }
 
 export type ResearchTask = {
@@ -321,7 +325,34 @@ export type TaskEvent = { taskId: number; kind: TaskKind; symbol: string; agent:
 
 export type ResearchUpload = { id: number; taskId: number | null; agent: string; about: string; name: string; type: string; size: number; at: string }
 
-export type Research = { open: ResearchTask[]; done: ResearchTask[]; events: TaskEvent[]; agents: AgentQuality[]; uploads: ResearchUpload[] }
+export type Trial = { agent: string; symbol: string; playbook: string; passed: boolean | null; stopped: boolean; detail: string; at: string; doneAt: string | null }
+
+export type Research = {
+  open: ResearchTask[]
+  done: ResearchTask[]
+  events: TaskEvent[]
+  agents: AgentQuality[]
+  uploads: ResearchUpload[]
+  trials: Trial[]
+  golden: number
+  playbook: string
+}
+
+export function useMarkGolden(assetId: number) {
+  return useMutation({
+    mutationFn: (body: { id: number; golden: boolean }) => api<StockView>('POST', `/api/invest/fundamentals/${body.id}/golden`, { golden: body.golden }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['invest', 'stock', assetId], data)
+      refresh()
+    },
+  })
+}
+
+export type ZakatAs = '' | 'long' | 'trade'
+
+export function useZakatAs(assetId: number) {
+  return useMutation({ mutationFn: (zakat: ZakatAs) => api('PUT', `/api/invest/assets/${assetId}/zakat`, { zakat }), onSuccess: refresh })
+}
 
 export function useResearch(enabled = true) {
   return useQuery({ queryKey: ['invest', 'research'], queryFn: () => api<Research>('GET', '/api/invest/research'), enabled })

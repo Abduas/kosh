@@ -1,6 +1,6 @@
 import { Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
-import { HoldingBlock, StockPanel, VerdictBadge } from '../components/InvestForms'
+import { HoldingBlock, StockPanel, VerdictBadge, ZakatChoice } from '../components/InvestForms'
 import { EmptyState, IconButton, ScreenHeader } from '../components/ui'
 import { errorMessage } from '../lib/api'
 import { assetKinds, assetLabel, useStock, useUnwatch, useWatch } from '../lib/invest'
@@ -59,6 +59,7 @@ export function InvestStock({ id }: { id: number }) {
       />
       <div className="space-y-5 rounded-[22px] bg-surface p-4 shadow-card">
         {v.held && <HoldingBlock holding={v.held} bare />}
+        {v.held && x.kind === 'stock' && <ZakatChoice assetId={x.id} value={v.zakatAs ?? ''} />}
         <StockPanel assetId={id} full />
       </div>
     </div>

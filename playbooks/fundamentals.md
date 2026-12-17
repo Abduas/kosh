@@ -1,6 +1,6 @@
 ---
 kind: fundamentals
-version: 2
+version: 3
 title: One year's figures for the Shariah screen
 ---
 
@@ -13,6 +13,10 @@ Kosh needs a few lines from one company's **annual, consolidated** accounts. It 
 1. **The annual report**: the consolidated financial statements and their notes. Find it on the company's investor page, on NSE (`https://www.nseindia.com/get-quotes/equity?symbol=SYMBOL` → Annual reports) or on BSE.
 2. **The exchange results filing** for the year (the audited annual results, Regulation 33). It has the balance sheet and P&L, but rarely the notes.
 3. **Screener** (`https://www.screener.in/company/SYMBOL/consolidated/`): useful to cross-check totals. Screener groups lines (its "Borrowings" includes lease liabilities; its "Other income" is not interest income), so take each figure from the report itself where you can.
+
+**Send Screener's export too, if you can.** With a Screener login, "Export to Excel" on the company page downloads the ten-year workbook. Upload it with `get_upload_link` and list its `uploadId` in `submit_task`'s `files`. Kosh reads its Data Sheet itself and compares your figures with it: figures whose `source` is screener.in must match it (a typo or a wrong unit is sent back); figures from the annual report are only compared, and any difference is noted beside them. This works even where Kosh keeps no files.
+
+**Trials.** If the owner has checked some companies' figures by hand, Kosh first gives you one of those as a `trial` task, without the values. Read it exactly as this playbook says. A match opens figures work to you for this playbook version; a miss gets one more trial on another company.
 
 Use the latest completed financial year unless the task names one. Most Indian companies' years end on 31 March.
 

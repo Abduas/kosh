@@ -94,7 +94,14 @@ func (a *api) getInvest(w http.ResponseWriter, r *http.Request, uid int64) {
 // share (cash and bank, receivables, inventories and interest-bearing
 // investments over shares outstanding), from the latest figures. Funds, and
 // stocks without figures that say all of that, count at market value.
-func (a *api) zakatableValue(ctx context.Context, uid int64, holdings []holding) (int64, int, error) {
+//
+// Each holding can say how it's held: "long" (the zakatable share) or
+// "trade" (bought to sell, so its full value); otherwise the plan decides.
+func (a *api) zakatableValue(ctx context.Context, uid int64, holdings []holding, planDefault string) (total int64, used, wanted int, err error) {
+	prefs, err := a.zakatPrefs(ctx, uid)
+	if err != nil {
+		return 0, 0, 0, err
+	}
 	var ids []int64
 	for _, h := range holdings {
 		if h.Kind == "stock" {
@@ -103,13 +110,15 @@ func (a *api) zakatableValue(ctx context.Context, uid int64, holdings []holding)
 	}
 	figs, err := a.latestFigures(ctx, uid, ids)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	var total int64
-	used := 0
 	for _, h := range holdings {
+		share := h.Kind == "stock" && (prefs[h.ID] == zakatLong || (prefs[h.ID] == "" && planDefault == "zakatable"))
+		if share {
+			wanted++
+		}
 		f := figs[h.ID]
-		if h.Kind != "stock" || f == nil || !f.Figures.has("inventories") || f.Figures.v("shares_outstanding") <= 0 {
+		if !share || f == nil || !f.Figures.has("inventories") || f.Figures.v("shares_outstanding") <= 0 {
 			total += worth(h)
 			continue
 		}
@@ -118,7 +127,60 @@ func (a *api) zakatableValue(ctx context.Context, uid int64, holdings []holding)
 		total += int64(math.Round(perShare * h.Qty))
 		used++
 	}
-	return total, used, nil
+	return total, used, wanted, nil
+}
+
+const (
+	zakatLong  = "long"  // held long term: the zakatable share
+	zakatTrade = "trade" // bought to sell: full value
+)
+
+func (a *api) zakatPrefs(ctx context.Context, uid int64) (map[int64]string, error) {
+	rows, err := a.db.QueryContext(ctx, `SELECT asset_id, zakat FROM invest_asset_prefs WHERE user_id = ? AND zakat != ''`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var z string
+		if err := rows.Scan(&id, &z); err != nil {
+			return nil, err
+		}
+		out[id] = z
+	}
+	return out, rows.Err()
+}
+
+// PUT /api/invest/assets/{id}/zakat {zakat: "" | "long" | "trade"}
+func (a *api) setAssetZakat(w http.ResponseWriter, r *http.Request, uid int64) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var in struct {
+		Zakat string `json:"zakat"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Zakat != "" && in.Zakat != zakatLong && in.Zakat != zakatTrade {
+		respondErr(w, errValidation("Choose long, trade, or nothing for the plan's choice"))
+		return
+	}
+	ctx := r.Context()
+	if _, err := a.loadAsset(ctx, id); err != nil {
+		respondErr(w, err)
+		return
+	}
+	if _, err := a.db.ExecContext(ctx, `INSERT INTO invest_asset_prefs (user_id, asset_id, zakat) VALUES (?, ?, ?)
+		ON CONFLICT (user_id, asset_id) DO UPDATE SET zakat = excluded.zakat`, uid, id, in.Zakat); err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"zakat": in.Zakat})
 }
 
 func (a *api) investSummary(ctx context.Context, uid int64) (investSummary, error) {
@@ -332,20 +394,21 @@ func (a *api) zakat(ctx context.Context, uid int64, plan investPlan, accounts []
 
 	if len(holdings) > 0 {
 		t := totalHoldings(holdings)
-		value, note := t.Value, "At market value"
-		if plan.StockZakat == "zakatable" {
-			v, used, err := a.zakatableValue(ctx, uid, holdings)
-			if err != nil {
-				return z, err
-			}
-			value = v
-			switch {
-			case used == 0:
-				note = "At full market value: the zakatable share needs each company's figures with shares and inventories (your agent can send them)"
-			case used == len(holdings):
-				note = "At each company's zakatable share (its cash, receivables, inventories and deposits per share)"
-			default:
-				note = fmt.Sprintf("%d of %d at the company's zakatable share; the rest at market value", used, len(holdings))
+		value, used, wanted, err := a.zakatableValue(ctx, uid, holdings, plan.StockZakat)
+		if err != nil {
+			return z, err
+		}
+		note := "At market value"
+		switch {
+		case wanted == 0:
+		case used == 0:
+			note = "At full market value: the zakatable share needs each company's figures with shares and inventories (your agent can send them)"
+		case used == len(holdings):
+			note = "At each company's zakatable share (its cash, receivables, inventories and deposits per share)"
+		default:
+			note = fmt.Sprintf("%d of %d at the company's zakatable share; the rest at market value", used, len(holdings))
+			if wanted > used {
+				note += fmt.Sprintf(" (%d wait for their company's figures)", wanted-used)
 			}
 		}
 		if t.Unpriced > 0 {
@@ -551,4 +614,5 @@ var investRoutes = append([]koshRoute{
 	{"PATCH /api/invest/goals/{id}", func(a *api) authedHandler { return a.updateGoal }},
 	{"DELETE /api/invest/goals/{id}", func(a *api) authedHandler { return a.deleteGoal }},
 	{"POST /api/invest/zakat/pay", func(a *api) authedHandler { return a.payZakat }},
+	{"PUT /api/invest/assets/{id}/zakat", func(a *api) authedHandler { return a.setAssetZakat }},
 }, append(append(append(holdingRoutes, screenRoutes...), researchRoutes...), dividendRoutes...)...)
