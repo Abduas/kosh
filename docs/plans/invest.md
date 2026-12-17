@@ -1,6 +1,6 @@
 # Invest module plan
 
-Status: phases 0 to 3 built 2026-12-16; phase 4 built 2026-12-17.
+Status: phases 0 to 3 built 2026-12-16; phases 4 and 5 built 2026-12-17.
 
 ## Goal
 
@@ -249,12 +249,14 @@ Then the **two-source rule:** if a TASIS ratio lands within 2 points of its limi
   - **Parsing Screener's export:** the layout is unconfirmed; uploads are kept as evidence only.
   - **Owner context in the brief** (plan and goals): agents with the invest section can already read `invest_overview`.
 
-### Phase 5 · Screens
+### Phase 5 · Dividends, purification and the stock page (built 2026-12-17)
 
-- **Invest tab:** This month, Holdings (value, gain, halal badge), Watchlist, To purify, Zakat.
-- **Stock page:** chart, the halal result with both methods' ratios and a plain-words reason, research notes with sources and agent, thesis.
-- **Research page:** the queue, what each agent did, rejections, agent quality.
-- **Settings → Invest:** method (TASIS), emergency months, buckets, goals, zakat date and nisab basis, Zerodha connection.
+- **Dividends** (`invest_dividends`): recorded by hand (optionally adding the income to Money under a "Dividends" category), from an income already in Money (Kosh suggests incomes from the last 400 days whose text says DIV/dividend, or names a held stock alongside ACH/NACH/ECS), or by an agent with `add_dividend`. Each keeps the purification percentage known when it was recorded; ones recorded before the figures came take today's.
+- **Purification:** each dividend (amount plus TDS) × its stock's purify %, less what was given; giving is an expense under "Dividend purification" (`POST /api/invest/purify`), as interest given away works. Shown as a "To purify" card on Plan and Holdings and in `invest_overview`.
+- **Zakat on the zakatable share:** a new optional `inventories` figure (fundamentals playbook v2). With the plan set to the zakatable share, each stock with inventories and shares outstanding counts at (cash and bank + receivables + inventories + interest-bearing investments) ÷ shares × units; the rest, and funds, at market value, and the zakat line says how many were counted which way.
+- **Stock page** `/invest/holdings/{id}`: the holding and trades, the verdict with TASIS and AAOIFI ratios, what the company does with its segments, every figure with its source and page, earlier readings and their checks, research notes, price and indicators, dividends. Holding and watchlist rows open it; the sheet keeps a link to it.
+- **Settings → Invest:** plan, zakat, the Shariah method, the Nifty500 list, dividends, research and Zerodha.
+- The Plan tab's Shares & funds tile says how many holdings are halal, or how many need a look.
 
 ### Later
 
@@ -266,6 +268,6 @@ FinEdge or another fundamentals API, fund look-through, and other brokers.
 
 ## Still open
 
-- Zakat on stocks: full market value or the zakatable-assets share? (Asked in Settings, one choice per holding or for all.)
+- Zakat per holding: the zakatable share suits shares held long term; shares bought to trade are zakatable at full value. One choice for all holdings for now.
 - Which gold-rate source is reachable from the server.
 - Whether Screener's Excel export layout is stable enough for Kosh to parse.

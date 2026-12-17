@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Bot, Check, Download, Eraser, FileSearch, FileUp, HandHeart, KeyRound, LogOut, MessageSquareText, Monitor, Moon, Smartphone, Sun, Tag, Target, UserPlus, Wallet } from 'lucide-react'
+import { BookOpenCheck, Bot, Check, Download, FlaskConical, HandCoins, LineChart, ShieldCheck, SlidersHorizontal, Eraser, FileSearch, FileUp, HandHeart, KeyRound, LogOut, MessageSquareText, Monitor, Moon, Smartphone, Sun, Tag, Target, UserPlus, Wallet } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Sheet } from '../components/Sheet'
@@ -18,6 +18,7 @@ import { payableAccounts } from '../lib/pay'
 import { launchScanEnabled, platform, preferredApp, rememberApp, setLaunchScan, upiApps } from '../lib/upi'
 import { GoogleMark } from './Auth'
 import { RemindersSettings } from '../components/Reminders'
+import { openInvestSheet } from '../lib/store'
 import { ago, useCaptureSetup } from './Capture'
 
 const currencies = [
@@ -179,6 +180,7 @@ export function Settings() {
       </div>
 
       {work && <WorkSettings />}
+      {invest && <InvestSettings />}
 
       <SectionTitle title="AI agents" />
       <div className="overflow-hidden rounded-[22px] bg-surface shadow-card">
@@ -626,6 +628,28 @@ function EraseForm({ user, onExport }: { user: User; onExport: () => void }) {
         Erase everything
       </Button>
     </div>
+  )
+}
+
+/** Invest: the plan, zakat, the Shariah method, and where data comes from. */
+function InvestSettings() {
+  return (
+    <>
+      <SectionTitle title="Invest" />
+      <div className="overflow-hidden rounded-[22px] bg-surface shadow-card">
+        <ListRow onClick={() => openInvestSheet({ kind: 'plan' })} left={<RowIcon className="bg-accent/12 text-accent"><SlidersHorizontal className="size-[18px]" /></RowIcon>} title="Your plan" subtitle="Emergency fund, and how to split what you put away" chevron />
+        <ListRow onClick={() => openInvestSheet({ kind: 'zakat-settings' })} left={<RowIcon className="bg-pos/12 text-pos"><Moon className="size-[18px]" /></RowIcon>} title="Zakat" subtitle="Your zakat day, nisab, and how shares count" chevron />
+        <ListRow
+          left={<RowIcon className="bg-pos/12 text-pos"><ShieldCheck className="size-[18px]" /></RowIcon>}
+          title="Shariah screening"
+          subtitle={<span className="whitespace-normal">TASIS, as the Nifty500 Shariah index uses, with AAOIFI’s ratios shown alongside</span>}
+        />
+        <ListRow onClick={() => openInvestSheet({ kind: 'shariah-list' })} left={<RowIcon className="bg-warn/12 text-warn"><BookOpenCheck className="size-[18px]" /></RowIcon>} title="Nifty500 Shariah list" subtitle="The index’s members, from its factsheet" chevron />
+        <ListRow onClick={() => openInvestSheet({ kind: 'dividends' })} left={<RowIcon className="bg-accent/12 text-accent"><HandCoins className="size-[18px]" /></RowIcon>} title="Dividends and purification" chevron />
+        <ListRow onClick={() => openInvestSheet({ kind: 'research' })} left={<RowIcon className="bg-lend/12 text-lend"><FlaskConical className="size-[18px]" /></RowIcon>} title="Research by your agents" subtitle="What they’re on, what they sent, how well" chevron />
+        <ListRow onClick={() => navigate('/invest/holdings')} left={<RowIcon className="bg-surface-3 text-ink-2"><LineChart className="size-[18px]" /></RowIcon>} title="Zerodha" subtitle="Sync holdings, read-only" chevron />
+      </div>
+    </>
   )
 }
 

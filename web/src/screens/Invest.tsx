@@ -6,7 +6,7 @@ import { UnwatchButton, VerdictBadge } from '../components/InvestForms'
 import { BigAmount } from '../components/Money'
 import { Button, Card, EmptyState, Glyph, IconButton, ProgressBar, SectionTitle, Skeleton, cn } from '../components/ui'
 import { money, shortDate } from '../lib/format'
-import { assetKinds, assetLabel, daysWords, grams, metalIcon, purityLabel, units, useHoldings, useIndexLists, useInvest, useResearch, type Invest, type Metal } from '../lib/invest'
+import { assetKinds, assetLabel, daysWords, grams, metalIcon, purityLabel, units, useDividends, useHoldings, useIndexLists, useInvest, useResearch, type Invest, type Metal } from '../lib/invest'
 import { haptic } from '../lib/look'
 import { clearParam, navigate, useLocation } from '../lib/router'
 import { openInvestSheet } from '../lib/store'
@@ -141,7 +141,13 @@ export function InvestHome() {
               color="#3B82F6"
               title="Shares & funds"
               value={inv.holdings.count ? money(inv.holdings.value) : 'None yet'}
-              sub={inv.holdings.count ? `${inv.holdings.count} ${inv.holdings.count === 1 ? 'holding' : 'holdings'}` : 'Sync Zerodha or add'}
+              sub={
+                inv.holdings.count
+                  ? [`${inv.holdings.count} ${inv.holdings.count === 1 ? 'holding' : 'holdings'}`, inv.holdings.flagged ? `${inv.holdings.flagged} to look at` : inv.holdings.halal ? `${inv.holdings.halal} halal` : '']
+                      .filter(Boolean)
+                      .join(' · ')
+                  : 'Sync Zerodha or add'
+              }
               to="/invest/holdings"
             />
             <Tile
@@ -162,6 +168,19 @@ export function InvestHome() {
             />
             <Tile icon="🪙" color="#EAB308" title="Gold & silver" value={metalTotal(inv) != null ? money(metalTotal(inv)!) : `${inv.metals.filter((m) => !m.soldOn).length} pieces`} sub={rateAge(inv)} to="/invest/gold" />
           </div>
+
+          {inv.purify.toPurify > 0 && (
+            <Card className="mt-2.5">
+              <button onClick={() => openInvestSheet({ kind: 'dividends' })} className="press flex w-full items-center gap-3 px-4 py-3.5 text-left">
+                <Glyph icon="🤲" color="#0EA5E9" size={36} />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold">{money(inv.purify.toPurify)} to purify</span>
+                  <span className="block truncate text-[12px] text-ink-3">The share of your dividends from income that isn’t permissible</span>
+                </span>
+                <ChevronRight className="size-4 text-ink-3" />
+              </button>
+            </Card>
+          )}
 
           <SectionTitle title="Month by month" />
           <Rows>
@@ -504,6 +523,7 @@ export function InvestHoldings() {
           />
 
           <ZerodhaCard z={h.zerodha} onSync={sync} />
+          {h.holdings.some((x) => x.kind === 'stock') && <DividendsCard />}
 
           {h.holdings.length === 0 ? (
             <Card className="mt-4">
@@ -532,7 +552,7 @@ export function InvestHoldings() {
                       sub={`${units(x.qty)} ${x.kind === 'fund' ? 'units' : x.qty === 1 ? 'share' : 'shares'} · ${x.broker === 'zerodha' ? 'Zerodha' : assetKinds[x.kind]}`}
                       right={money(x.value ?? x.cost)}
                       rightSub={g != null ? <span className={g >= 0 ? 'text-pos' : 'text-neg'}>{money(g, { sign: true })}</span> : 'at cost'}
-                      onClick={() => openInvestSheet({ kind: 'holding', holding: x })}
+                      onClick={() => navigate(`/invest/holdings/${x.id}`)}
                     />
                   )
                 })}
@@ -552,7 +572,7 @@ export function InvestHoldings() {
                     className="press min-w-0 flex-1 text-left"
                     onClick={() => {
                       haptic(5)
-                      openInvestSheet({ kind: 'stock', assetId: w.id, label: assetLabel(w) })
+                      navigate(`/invest/holdings/${w.id}`)
                     }}
                   >
                     <span className="flex items-center gap-2 text-[15px] font-medium">
@@ -579,6 +599,30 @@ export function InvestHoldings() {
         </>
       )}
     </div>
+  )
+}
+
+function DividendsCard() {
+  const d = useDividends().data
+  if (!d) return null
+  const line =
+    d.dividends.length === 0
+      ? d.suggested.length
+        ? `${d.suggested.length} in Money ${d.suggested.length === 1 ? 'looks' : 'look'} like ${d.suggested.length === 1 ? 'a dividend' : 'dividends'}`
+        : 'Record them to know what to give away'
+      : [d.thisYear > 0 && `${money(d.thisYear)} this financial year`, d.suggested.length > 0 && `${d.suggested.length} to add from Money`, d.unknownCount > 0 && `${d.unknownCount} wait for figures`].filter(Boolean).join(' · ') ||
+        `${d.dividends.length} recorded`
+  return (
+    <Card className="mt-4">
+      <button onClick={() => openInvestSheet({ kind: 'dividends' })} className="press flex w-full items-center gap-3 px-4 py-3.5 text-left">
+        <Glyph icon="🤲" color="#0EA5E9" size={36} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold">{d.toPurify > 0 ? `${money(d.toPurify)} to purify` : 'Dividends'}</span>
+          <span className="block truncate text-[12px] text-ink-3">{line}</span>
+        </span>
+        <ChevronRight className="size-4 text-ink-3" />
+      </button>
+    </Card>
   )
 }
 

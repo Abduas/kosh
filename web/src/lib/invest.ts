@@ -71,7 +71,10 @@ export type Invest = {
   rates: { gold: MetalRate | null; silver: MetalRate | null }
   holdings: HoldingTotals
   zakat: Zakat
+  purify: PurifySummary
 }
+
+export type PurifySummary = { toPurify: number; owed: number; given: number; unknownCount: number; thisYear: number; count: number }
 
 // ---- Shares and funds ----
 
@@ -85,7 +88,7 @@ export type ShariahBrief = { verdict: Verdict; reason: string }
 
 export type Holding = Asset & { broker: 'own' | 'zerodha'; qty: number; cost: number; value: number | null; pricedOn: string | null; shariah?: ShariahBrief }
 
-export type HoldingTotals = { count: number; cost: number; value: number; unpriced: number }
+export type HoldingTotals = { count: number; cost: number; value: number; unpriced: number; halal?: number; flagged?: number }
 
 export type Holdings = {
   holdings: Holding[]
@@ -145,7 +148,15 @@ export type ShariahStatus = ShariahBrief & {
     checked?: 'pending' | 'agreed' | 'disagreed'
     checkNote?: string
   } | null
-  business: { id: number; verdict: string; summary: string; sources: string[]; by: string; at: string } | null
+  business: {
+    id: number
+    verdict: string
+    summary: string
+    segments: { name: string; share: number | null; permissible: boolean | null }[]
+    sources: string[]
+    by: string
+    at: string
+  } | null
   purify: number | null
   disagreement?: string
 }
@@ -176,6 +187,77 @@ export type StockView = {
   chart: { d: string; p: number }[]
   notes: ResearchNote[]
   tasks: ResearchTask[]
+  dividends: Dividend[]
+}
+
+/** The figures Kosh takes from a company's accounts, as people say them. */
+export const figureLabels: Record<string, string> = {
+  total_assets: 'Total assets',
+  interest_bearing_debt: 'Interest-bearing debt',
+  interest_income: 'Interest income',
+  total_income: 'Total income',
+  receivables: 'Receivables',
+  cash_and_bank: 'Cash and bank',
+  inventories: 'Inventories',
+  interest_bearing_investments: 'Interest-bearing investments',
+  other_non_permissible_income: 'Other income that isn’t permissible',
+  shares_outstanding: 'Shares outstanding',
+}
+
+// ---- Dividends and purification ----
+
+export type Dividend = {
+  id: number
+  asset: Asset
+  receivedOn: string
+  amount: number
+  tds: number
+  txId: number | null
+  purifyPct: number | null
+  purify: number | null
+  by: string
+  note: string
+}
+
+export type DividendSuggestion = { txId: number; occurredAt: string; amount: number; text: string; assetId: number | null; symbol?: string }
+
+export type Dividends = {
+  dividends: Dividend[]
+  owed: number
+  given: number
+  toPurify: number
+  unknownCount: number
+  unknownAmount: number
+  thisYear: number
+  suggested: DividendSuggestion[]
+}
+
+export function useDividends(enabled = true) {
+  return useQuery({ queryKey: ['invest', 'dividends'], queryFn: () => api<Dividends>('GET', '/api/invest/dividends'), enabled })
+}
+
+export function useAddDividend() {
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) => api<Dividends>('POST', '/api/invest/dividends', body),
+    onSuccess: () => {
+      refresh()
+      invalidateMoney()
+    },
+  })
+}
+
+export function useDeleteDividend() {
+  return useMutation({ mutationFn: (id: number) => api<Dividends>('DELETE', `/api/invest/dividends/${id}`), onSuccess: refresh })
+}
+
+export function usePurify() {
+  return useMutation({
+    mutationFn: (body: { amount: number; accountId: number; occurredAt: string; note?: string }) => api<Dividends>('POST', '/api/invest/purify', body),
+    onSuccess: () => {
+      refresh()
+      invalidateMoney()
+    },
+  })
 }
 
 // ---- Research: tasks for agents, their notes, and how each agent does ----

@@ -868,6 +868,23 @@ var migrations = []string{
 		uploaded_at TEXT
 	);
 	CREATE INDEX invest_uploads_user ON invest_uploads(user_id, task_id);`,
+	// Invest, part five: dividends received, each with the share to give
+	// away (purify_bp, basis points, kept from when it was recorded once
+	// known). A dividend can be linked to its Money income.
+	`CREATE TABLE invest_dividends (
+		id INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		asset_id INTEGER NOT NULL REFERENCES invest_assets(id),
+		received_on TEXT NOT NULL,
+		amount INTEGER NOT NULL,
+		tds INTEGER NOT NULL DEFAULT 0,
+		transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+		purify_bp INTEGER,
+		added_by TEXT NOT NULL DEFAULT '',
+		note TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+	);
+	CREATE INDEX invest_dividends_user ON invest_dividends(user_id, received_on);`,
 }
 
 func migrate(db *sql.DB) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -66,6 +67,17 @@ type investSummary struct {
 	Rates     map[string]any `json:"rates"`
 	Holdings  holdingTotals  `json:"holdings"`
 	Zakat     zakatSummary   `json:"zakat"`
+	Purify    purifySummary  `json:"purify"`
+}
+
+// purifySummary is the dividends' part, for the Invest tab.
+type purifySummary struct {
+	ToPurify     int64 `json:"toPurify"`
+	Owed         int64 `json:"owed"`
+	Given        int64 `json:"given"`
+	UnknownCount int   `json:"unknownCount"`
+	ThisYear     int64 `json:"thisYear"`
+	Count        int   `json:"count"`
 }
 
 // GET /api/invest
@@ -76,6 +88,37 @@ func (a *api) getInvest(w http.ResponseWriter, r *http.Request, uid int64) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// zakatableValue counts each share at its company's zakatable assets per
+// share (cash and bank, receivables, inventories and interest-bearing
+// investments over shares outstanding), from the latest figures. Funds, and
+// stocks without figures that say all of that, count at market value.
+func (a *api) zakatableValue(ctx context.Context, uid int64, holdings []holding) (int64, int, error) {
+	var ids []int64
+	for _, h := range holdings {
+		if h.Kind == "stock" {
+			ids = append(ids, h.ID)
+		}
+	}
+	figs, err := a.latestFigures(ctx, uid, ids)
+	if err != nil {
+		return 0, 0, err
+	}
+	var total int64
+	used := 0
+	for _, h := range holdings {
+		f := figs[h.ID]
+		if h.Kind != "stock" || f == nil || !f.Figures.has("inventories") || f.Figures.v("shares_outstanding") <= 0 {
+			total += worth(h)
+			continue
+		}
+		x := f.Figures
+		perShare := float64(x.v("cash_and_bank")+x.v("receivables")+x.v("inventories")+x.v("interest_bearing_investments")) / float64(x.v("shares_outstanding"))
+		total += int64(math.Round(perShare * h.Qty))
+		used++
+	}
+	return total, used, nil
 }
 
 func (a *api) investSummary(ctx context.Context, uid int64) (investSummary, error) {
@@ -165,6 +208,37 @@ func (a *api) investSummary(ctx context.Context, uid int64) (investSummary, erro
 		return out, err
 	}
 	out.Holdings = totalHoldings(holdings)
+	// Verdicts as the evening check last saved them.
+	held := map[int64]bool{}
+	for _, h := range holdings {
+		held[h.ID] = true
+	}
+	rows, err := a.db.QueryContext(ctx, `SELECT asset_id, verdict FROM invest_screens WHERE user_id = ?`, uid)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var id int64
+		var v string
+		if err := rows.Scan(&id, &v); err != nil {
+			rows.Close()
+			return out, err
+		}
+		switch {
+		case !held[id]:
+		case v == verdictHalal:
+			out.Holdings.Halal++
+		case v == verdictNotHalal || v == verdictDoubtful:
+			out.Holdings.Flagged++
+		}
+	}
+	rows.Close()
+
+	d, err := a.loadDividends(ctx, uid)
+	if err != nil {
+		return out, err
+	}
+	out.Purify = purifySummary{ToPurify: d.ToPurify, Owed: d.Owed, Given: d.Given, UnknownCount: d.UnknownCount, ThisYear: d.ThisYear, Count: len(d.Dividends)}
 
 	out.Zakat, err = a.zakat(ctx, uid, plan, accounts, out.Metals, rates, holdings)
 	return out, err
@@ -175,6 +249,9 @@ func (a *api) investSummary(ctx context.Context, uid int64) (investSummary, erro
 func (a *api) zakat(ctx context.Context, uid int64, plan investPlan, accounts []account, metals []investMetal, rates map[string]metalRate, holdings []holding) (zakatSummary, error) {
 	z := zakatSummary{NisabBasis: plan.Nisab, RateMissing: []string{}, Lines: []zakatLine{}, Paid: []zakatPaid{},
 		Note: "By your records in Kosh: accounts at their balance, shares and funds at market value. Not a fatwa: ask a scholar you trust when unsure."}
+	if plan.StockZakat == "zakatable" {
+		z.Note = "By your records in Kosh: accounts at their balance, shares at their company's zakatable share where Kosh has its figures. Not a fatwa: ask a scholar you trust when unsure."
+	}
 	if plan.ZakatOn != nil {
 		z.DueOn = plan.ZakatOn
 		if d, err := time.Parse(dateLayout, *plan.ZakatOn); err == nil {
@@ -255,14 +332,26 @@ func (a *api) zakat(ctx context.Context, uid int64, plan investPlan, accounts []
 
 	if len(holdings) > 0 {
 		t := totalHoldings(holdings)
-		note := "At market value"
+		value, note := t.Value, "At market value"
 		if plan.StockZakat == "zakatable" {
-			note = "At full market value for now: the zakatable share needs each company's figures, which come with screening"
+			v, used, err := a.zakatableValue(ctx, uid, holdings)
+			if err != nil {
+				return z, err
+			}
+			value = v
+			switch {
+			case used == 0:
+				note = "At full market value: the zakatable share needs each company's figures with shares and inventories (your agent can send them)"
+			case used == len(holdings):
+				note = "At each company's zakatable share (its cash, receivables, inventories and deposits per share)"
+			default:
+				note = fmt.Sprintf("%d of %d at the company's zakatable share; the rest at market value", used, len(holdings))
+			}
 		}
 		if t.Unpriced > 0 {
 			note += fmt.Sprintf("; %d without a price yet, counted at what you paid", t.Unpriced)
 		}
-		add(zakatLine{Label: "Shares and funds", Amount: t.Value, Kind: "asset", Note: note})
+		add(zakatLine{Label: "Shares and funds", Amount: value, Kind: "asset", Note: note})
 	}
 
 	z.Net = z.Assets - z.Debts
@@ -462,4 +551,4 @@ var investRoutes = append([]koshRoute{
 	{"PATCH /api/invest/goals/{id}", func(a *api) authedHandler { return a.updateGoal }},
 	{"DELETE /api/invest/goals/{id}", func(a *api) authedHandler { return a.deleteGoal }},
 	{"POST /api/invest/zakat/pay", func(a *api) authedHandler { return a.payZakat }},
-}, append(append(holdingRoutes, screenRoutes...), researchRoutes...)...)
+}, append(append(append(holdingRoutes, screenRoutes...), researchRoutes...), dividendRoutes...)...)

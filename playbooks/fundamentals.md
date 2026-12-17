@@ -1,6 +1,6 @@
 ---
 kind: fundamentals
-version: 1
+version: 2
 title: One year's figures for the Shariah screen
 ---
 
@@ -28,6 +28,7 @@ All money figures in one unit, as printed (most reports print ₹ crore; some �
 | `total_income` | Revenue from operations **plus** other income | Statement of profit and loss, "Total income" |
 | `receivables` | Trade receivables, non-current plus current | Balance sheet |
 | `cash_and_bank` | Cash and cash equivalents **plus** bank balances other than those | Balance sheet |
+| `inventories` | Inventories, zero if the company has none (optional, for zakat on the zakatable share) | Balance sheet, Current assets → Inventories |
 | `interest_bearing_investments` | Fixed deposits shown as investments or other financial assets, bonds, debentures, debt mutual funds, loans given (optional, for AAOIFI) | Notes on investments and other financial assets |
 | `other_non_permissible_income` | Income from a line of business that isn't permissible, other than interest (optional) | Segment note |
 | `shares_outstanding` | Number of equity shares, as a plain count like 3618087518, **not** in crore | Note on Equity share capital, "Issued, subscribed and fully paid up" |
@@ -45,7 +46,7 @@ For each figure send `value` (a number in the unit you chose), `source` (the lin
 
 ## What counts as done
 
-Every required figure (`total_assets`, `interest_bearing_debt`, `interest_income`, `total_income`, `receivables`, `cash_and_bank`) from one year and one basis, each with a source and a location or quote, plus `shares_outstanding` if you can find it. Kosh checks the numbers and either accepts them or lists what to fix.
+Every required figure (`total_assets`, `interest_bearing_debt`, `interest_income`, `total_income`, `receivables`, `cash_and_bank`) from one year and one basis, each with a source and a location or quote, plus `shares_outstanding` and `inventories` if you can find them. Kosh checks the numbers and either accepts them or lists what to fix.
 
 ## Output
 

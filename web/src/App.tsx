@@ -39,6 +39,7 @@ import { Due, Garage, Logs, Papers, VehicleDetail } from './screens/Garage'
 import { AgentsScreen } from './screens/Agents'
 import { Bills, ClientDetail, Clients, ItemDetail, ProjectDetail, Renewals, WorkHome } from './screens/Work'
 import { InvestGold, InvestGoals, InvestHoldings, InvestHome, InvestZakat } from './screens/Invest'
+import { InvestStock } from './screens/InvestStock'
 
 export function App() {
   const status = useQuery({
@@ -345,6 +346,7 @@ function Shell() {
   else if (path === '/invest') screen = <InvestHome />
   else if (path === '/invest/goals') screen = <InvestGoals />
   else if (path === '/invest/holdings') screen = <InvestHoldings />
+  else if ((params = match('/invest/holdings/:id', path))) screen = <InvestStock id={Number(params.id)} />
   else if (path === '/invest/gold') screen = <InvestGold />
   else if (path === '/invest/zakat') screen = <InvestZakat />
   else screen = finance ? <Home /> : vehicles ? <Garage /> : work ? <WorkHome /> : <InvestHome />

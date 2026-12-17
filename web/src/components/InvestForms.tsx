@@ -1,4 +1,4 @@
-import { ExternalLink, FileText, FileUp, Minus, Plus, Trash2, X } from 'lucide-react'
+import { ChevronRight, ExternalLink, FileText, FileUp, Minus, Plus, Trash2, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '../lib/api'
@@ -24,7 +24,15 @@ import {
   useRequestResearch,
   useResearch,
   useStock,
+  useAddDividend,
+  useDeleteDividend,
+  useDividends,
+  useHoldings,
+  usePurify,
+  figureLabels,
   taskKinds,
+  type Dividend,
+  type DividendSuggestion,
   type ResearchNote,
   type ResearchTask,
   useUnwatch,
@@ -43,6 +51,7 @@ import {
 } from '../lib/invest'
 import { haptic } from '../lib/look'
 import { useData } from '../lib/queries'
+import { navigate } from '../lib/router'
 import { closeInvestSheet, investSheet, openInvestSheet, type InvestSheet } from '../lib/store'
 import { MoneyInput } from './Forms'
 import { Sheet } from './Sheet'
@@ -69,6 +78,9 @@ export function InvestSheets() {
     stock: s?.kind === 'stock' ? s.label : '',
     'shariah-list': 'Nifty500 Shariah list',
     research: 'Research',
+    dividends: 'Dividends',
+    dividend: 'A dividend',
+    purify: 'Record purification given',
   }
   return (
     <Sheet open={!!sheet} onOpenChange={(o) => !o && closeInvestSheet()} title={s ? titles[s.kind] : ''}>
@@ -86,6 +98,9 @@ export function InvestSheets() {
       {s?.kind === 'stock' && <StockPanel key={key} assetId={s.assetId} />}
       {s?.kind === 'shariah-list' && <ShariahListForm key={key} />}
       {s?.kind === 'research' && <ResearchPanel key={key} />}
+      {s?.kind === 'dividends' && <DividendsPanel key={key} />}
+      {s?.kind === 'dividend' && <DividendForm key={key} assetId={s.assetId} suggestion={s.suggestion} />}
+      {s?.kind === 'purify' && <PurifyForm key={key} amount={s.amount} />}
     </Sheet>
   )
 }
@@ -465,7 +480,11 @@ function ZakatSettingsForm() {
             { value: 'zakatable', label: 'Zakatable share' },
           ]}
         />
-        <p className="mt-1.5 px-1 text-[12px] text-ink-3">Full value is simpler and more cautious. Used once your holdings are in Kosh.</p>
+        <p className="mt-1.5 px-1 text-[12px] text-ink-3">
+          {stocks === 'market'
+            ? 'Full value is simpler and more cautious.'
+            : 'For shares held long term: each counts at its company’s cash, receivables, inventories and deposits per share, from the figures your agent sends. Stocks without them, and funds, stay at full value.'}
+        </p>
       </div>
       <Button
         size="lg"
@@ -616,6 +635,16 @@ function TradeForm({ preset }: { preset?: { symbol?: string; name?: string; isin
 }
 
 function HoldingDetail({ holding: h }: { holding: Holding }) {
+  return (
+    <div className="space-y-4">
+      <HoldingBlock holding={h} />
+      <StockPanel assetId={h.id} />
+    </div>
+  )
+}
+
+/** A holding's numbers, its trades, and buying or selling more. */
+export function HoldingBlock({ holding: h, bare }: { holding: Holding; bare?: boolean }) {
   const trades = useTrades(h.id).data
   const del = useDeleteTrade()
   const gain = h.value != null ? h.value - h.cost : null
@@ -628,7 +657,11 @@ function HoldingDetail({ holding: h }: { holding: Holding }) {
   return (
     <div className="space-y-4">
       <p className="text-[14px] text-ink-2">
-        {[h.name && h.name !== h.symbol ? h.name : '', assetKinds[h.kind], h.isin ?? '', h.broker === 'zerodha' ? 'Zerodha' : 'Noted in Kosh'].filter(Boolean).join(' · ')}
+        {bare
+          ? h.broker === 'zerodha'
+            ? 'Held at Zerodha'
+            : 'Noted in Kosh'
+          : [h.name && h.name !== h.symbol ? h.name : '', assetKinds[h.kind], h.isin ?? '', h.broker === 'zerodha' ? 'Zerodha' : 'Noted in Kosh'].filter(Boolean).join(' · ')}
       </p>
       <div className="grid grid-cols-2 gap-2">
         {stat('Units', units(h.qty))}
@@ -637,8 +670,6 @@ function HoldingDetail({ holding: h }: { holding: Holding }) {
         {stat('Gain', gain != null ? `${money(gain, { sign: true })} · ${h.cost ? Math.round((gain / h.cost) * 1000) / 10 : 0}%` : '—', gain == null ? undefined : gain >= 0 ? 'text-pos' : 'text-neg')}
       </div>
       {h.broker === 'zerodha' && <p className="px-1 text-[12px] text-ink-3">As Zerodha showed it at the last sync. Sync again to refresh.</p>}
-
-      <StockPanel assetId={h.id} />
 
       {trades && trades.length > 0 && (
         <div>
@@ -716,7 +747,7 @@ function Ratios({ s, title }: { s: ScreenResult; title: string }) {
             <div key={r.key} className={cn('flex items-center gap-3 px-3.5 py-2.5', i > 0 && 'border-t border-line')}>
               <span className="min-w-0 flex-1 text-[13px] text-ink-2">{r.label}</span>
               <span className={cn('text-[14px] font-semibold tnum', r.pass ? 'text-pos' : 'text-neg')}>{pct(r.value, 2)}</span>
-              <span className="w-14 text-right text-[12px] text-ink-3 tnum">max {r.limit}%</span>
+              <span className="w-16 whitespace-nowrap text-right text-[12px] text-ink-3 tnum">max {r.limit}%</span>
             </div>
           ))}
         </div>
@@ -727,7 +758,7 @@ function Ratios({ s, title }: { s: ScreenResult; title: string }) {
 }
 
 /** What Kosh knows about one stock: the Shariah verdict and why, and its price. */
-export function StockPanel({ assetId }: { assetId: number }) {
+export function StockPanel({ assetId, full }: { assetId: number; full?: boolean }) {
   const q = useStock(assetId)
   const v: StockView | undefined = q.data
   if (!v) return <div className="h-24 animate-pulse rounded-2xl bg-surface-2" />
@@ -768,12 +799,14 @@ export function StockPanel({ assetId }: { assetId: number }) {
       )}
       {sh?.tasis && <Ratios s={sh.tasis} title="TASIS ratios" />}
       {sh?.aaoifi && <Ratios s={sh.aaoifi} title="AAOIFI ratios" />}
-      {sh?.business && (
+      {sh?.business && !full && (
         <div className="px-1 text-[13px] leading-snug text-ink-2">
           <span className="font-medium">Business: </span>
           {sh.business.summary}
         </div>
       )}
+      {full && sh?.business && <BusinessCard b={sh.business} />}
+      {full && sh?.figures && <FiguresCard f={sh.figures} versions={v.versions} />}
       {v.asset.kind === 'stock' && v.asset.id > 0 && <StockResearch assetId={v.asset.id} notes={v.notes} tasks={v.tasks} />}
 
       {ind ? (
@@ -801,6 +834,285 @@ export function StockPanel({ assetId }: { assetId: number }) {
       ) : (
         v.asset.kind !== 'fund' && <p className="px-1 text-[13px] text-ink-3">No prices yet. Kosh fetches them every weekday evening.</p>
       )}
+      {full && v.asset.kind === 'stock' && v.asset.id > 0 && <StockDividends assetId={v.asset.id} list={v.dividends} />}
+      {!full && v.asset.id > 0 && (
+        <Button
+          variant="secondary"
+          className="w-full"
+          onClick={() => {
+            closeInvestSheet()
+            navigate(`/invest/holdings/${v.asset.id}`)
+          }}
+        >
+          Everything about it <ChevronRight className="size-4" />
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** Crores, as Indian accounts are read; share counts stay counts. */
+function figureValue(key: string, paise: number) {
+  if (key === 'shares_outstanding') return `${(paise / 1e7).toLocaleString('en-IN', { maximumFractionDigits: 2 })} cr shares`
+  return `₹${(paise / 1e9).toLocaleString('en-IN', { maximumFractionDigits: 2 })} cr`
+}
+
+const checkedWords = { pending: 'waiting for a second reading', agreed: 'a second reading agreed', disagreed: 'two readings disagree' } as const
+
+function FiguresCard({ f, versions }: { f: NonNullable<NonNullable<StockView['shariah']>['figures']>; versions: StockView['versions'] }) {
+  const keys = Object.keys(figureLabels).filter((k) => f.figures[k])
+  const older = versions.filter((x) => x.id !== f.id)
+  return (
+    <div>
+      <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">
+        Figures · year to {shortDate(f.periodEnd)} · {f.basis}
+      </p>
+      <div className="overflow-hidden rounded-2xl bg-surface-2">
+        {keys.map((k, i) => {
+          const x = f.figures[k]
+          return (
+            <div key={k} className={cn('px-3.5 py-2.5', i > 0 && 'border-t border-line')}>
+              <div className="flex items-baseline gap-3">
+                <span className="min-w-0 flex-1 text-[13px] text-ink-2">{figureLabels[k]}</span>
+                <span className="text-[14px] font-semibold tnum">{figureValue(k, x.value)}</span>
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-ink-3">
+                <SourceLink href={x.source} />
+                {x.location && ` · ${x.location}`}
+              </p>
+            </div>
+          )
+        })}
+      </div>
+      <p className="mt-1 px-1 text-[12px] text-ink-3">
+        From {f.by}, {ago(f.at)}
+        {f.checked && ` · ${checkedWords[f.checked]}`}
+        {f.checkNote && `: ${f.checkNote}`}
+        {older.length > 0 && ` · ${older.length} earlier ${older.length === 1 ? 'reading' : 'readings'} (${older.map((x) => `${shortDate(x.periodEnd)} by ${x.by}`).join(', ')})`}
+      </p>
+    </div>
+  )
+}
+
+function BusinessCard({ b }: { b: NonNullable<NonNullable<StockView['shariah']>['business']> }) {
+  return (
+    <div>
+      <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">What it does</p>
+      <div className="rounded-2xl bg-surface-2 px-3.5 py-3">
+        <p className="text-[14px] leading-snug">{b.summary}</p>
+        {b.segments.length > 0 && (
+          <div className="mt-2 space-y-1">
+            {b.segments.map((s) => (
+              <div key={s.name} className="flex items-center gap-2 text-[13px]">
+                <span className={cn('size-1.5 shrink-0 rounded-full', s.permissible === false ? 'bg-neg' : s.permissible ? 'bg-pos' : 'bg-ink-3')} />
+                <span className="min-w-0 flex-1 truncate text-ink-2">{s.name}</span>
+                {s.share != null && <span className="text-ink-3 tnum">{pct(s.share)}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="mt-2 flex flex-wrap gap-x-2 text-[12px] text-ink-3">
+          <span>From {b.by}, {ago(b.at)}</span>
+          {b.sources.slice(0, 4).map((u) => (
+            <SourceLink key={u} href={u} />
+          ))}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function DividendRows({ list, withStock }: { list: Dividend[]; withStock?: boolean }) {
+  const del = useDeleteDividend()
+  return (
+    <div className="overflow-hidden rounded-2xl bg-surface-2">
+      {list.map((d, i) => (
+        <div key={d.id} className={cn('flex items-center gap-3 px-3.5 py-2.5', i > 0 && 'border-t border-line')}>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[14px] font-medium">{withStock ? assetLabel(d.asset) : shortDate(d.receivedOn)}</span>
+            <span className="block truncate text-[12px] text-ink-3">
+              {[withStock && shortDate(d.receivedOn), d.purify != null ? `give ${money(d.purify)} (${pct(d.purifyPct, 2)})` : 'share to give not known yet', d.tds > 0 && `${money(d.tds)} TDS`, d.by !== 'You' && `from ${d.by}`]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </span>
+          <span className="text-[14px] font-semibold tnum">{money(d.amount)}</span>
+          <button aria-label="Delete this dividend" onClick={() => del.mutate(d.id, { onSuccess: () => toast.success('Dividend deleted; its income stays in Money') })} className="press grid size-8 place-items-center rounded-full text-ink-3">
+            <Trash2 className="size-4" />
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function StockDividends({ assetId, list }: { assetId: number; list: Dividend[] }) {
+  return (
+    <div>
+      <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">Dividends</p>
+      {list.length > 0 ? <DividendRows list={list} /> : <p className="px-1 text-[13px] text-ink-3">None recorded yet.</p>}
+      <button onClick={() => openInvestSheet({ kind: 'dividend', assetId })} className="press mt-1.5 flex items-center gap-1 px-1 text-[14px] font-semibold text-accent">
+        <Plus className="size-4" /> Record a dividend
+      </button>
+    </div>
+  )
+}
+
+/** Every dividend, what's left to give away, and incomes that look like dividends. */
+function DividendsPanel() {
+  const d = useDividends().data
+  if (!d) return <div className="h-24 animate-pulse rounded-2xl bg-surface-2" />
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-surface-2 px-3.5 py-3">
+        <p className="text-[12px] text-ink-3">To give away</p>
+        <p className="text-[22px] font-bold tnum">{money(d.toPurify)}</p>
+        <p className="mt-0.5 text-[12px] leading-snug text-ink-3">
+          {d.dividends.length - d.unknownCount > 0 &&
+            `${money(d.owed)} from ${d.dividends.length - d.unknownCount} ${d.dividends.length - d.unknownCount === 1 ? 'dividend' : 'dividends'}${d.given ? `, less ${money(d.given)} given` : ''}. `}
+          {d.unknownCount > 0 && `${d.unknownCount} ${d.unknownCount === 1 ? 'dividend' : 'dividends'} (${money(d.unknownAmount)}) ${d.unknownCount === 1 ? 'waits' : 'wait'} for the company’s figures: ask your agent for them.`}
+          {d.dividends.length === 0 && 'Record your dividends and Kosh works out the share to give away.'}
+        </p>
+        {d.toPurify > 0 && (
+          <Button size="sm" className="mt-2.5" onClick={() => openInvestSheet({ kind: 'purify', amount: d.toPurify })}>
+            I gave it
+          </Button>
+        )}
+      </div>
+      <p className="px-1 text-[12px] leading-snug text-ink-3">
+        A company’s income that isn’t permissible, mostly interest, taints the same share of its dividends. Giving that share to charity, without counting it as sadaqah, purifies the rest.
+      </p>
+
+      {d.suggested.length > 0 && (
+        <div>
+          <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">In Money, these look like dividends</p>
+          <div className="overflow-hidden rounded-2xl bg-surface-2">
+            {d.suggested.map((s, i) => (
+              <button key={s.txId} onClick={() => openInvestSheet({ kind: 'dividend', assetId: s.assetId ?? undefined, suggestion: s })} className={cn('press flex w-full items-center gap-3 px-3.5 py-2.5 text-left', i > 0 && 'border-t border-line')}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-medium">{s.symbol || s.text}</span>
+                  <span className="block truncate text-[12px] text-ink-3">{[shortDate(s.occurredAt.slice(0, 10)), s.symbol && s.text].filter(Boolean).join(' · ')}</span>
+                </span>
+                <span className="text-[14px] font-semibold tnum">{money(s.amount)}</span>
+                <Plus className="size-4 text-accent" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div>
+        <p className="mb-1.5 px-1 text-[13px] font-medium text-ink-2">Received{d.thisYear > 0 && ` · ${money(d.thisYear)} this financial year`}</p>
+        {d.dividends.length > 0 ? <DividendRows list={d.dividends} withStock /> : <p className="px-1 text-[13px] text-ink-3">None yet. Add one by hand, or let your agent read them from bank messages.</p>}
+      </div>
+      <Button variant="secondary" className="w-full" onClick={() => openInvestSheet({ kind: 'dividend' })}>
+        <Plus className="size-4" /> Record a dividend
+      </Button>
+    </div>
+  )
+}
+
+function DividendForm({ assetId: preset, suggestion: s }: { assetId?: number; suggestion?: DividendSuggestion }) {
+  const d = useData()
+  const holdings = useHoldings().data
+  const stocks = (holdings?.holdings ?? []).filter((h, i, all) => h.kind === 'stock' && all.findIndex((x) => x.id === h.id) === i)
+  const [assetId, setAssetId] = useState(preset ?? 0)
+  const [on, setOn] = useState(s ? s.occurredAt.slice(0, 10) : ymd(new Date()))
+  const [amount, setAmount] = useState(s?.amount ?? 0)
+  const [tds, setTds] = useState(0)
+  const [account, setAccount] = useState(s ? -1 : 0)
+  const add = useAddDividend()
+  const options = stocks.map((h) => ({ value: h.id, label: assetLabel(h) }))
+  if (preset && !options.some((o) => o.value === preset)) options.unshift({ value: preset, label: s?.symbol || 'This stock' })
+  return (
+    <div className="space-y-4">
+      {s && <p className="rounded-2xl bg-surface-2 px-3.5 py-2.5 text-[13px] text-ink-2">From Money: “{s.text}”</p>}
+      <Field label="Paid by">
+        <Select value={assetId} onChange={setAssetId} options={[{ value: 0, label: stocks.length ? 'Pick a stock' : 'Add the stock to your holdings first' }, ...options]} />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Reached your bank">
+          <MoneyInput value={amount} onChange={setAmount} />
+        </Field>
+        <Field label="TDS held back">
+          <MoneyInput value={tds} onChange={setTds} />
+        </Field>
+      </div>
+      <Field label="Paid on">
+        <DateInput value={on} onChange={setOn} />
+      </Field>
+      {!s && (
+        <Field label="Add to Money">
+          <Select value={account} onChange={setAccount} options={[{ value: 0, label: 'No, it’s already there or not needed' }, ...d.activeAccounts.map((a) => ({ value: a.id, label: `${a.icon} ${a.name}` }))]} />
+        </Field>
+      )}
+      <Button
+        size="lg"
+        className="w-full"
+        disabled={!assetId || amount <= 0}
+        loading={add.isPending}
+        onClick={() =>
+          add.mutate(
+            { assetId, receivedOn: on, amount, tds, accountId: account > 0 ? account : 0, transactionId: s?.txId ?? 0 },
+            {
+              onSuccess: () => {
+                haptic(15)
+                toast.success('Dividend recorded')
+                openInvestSheet({ kind: 'dividends' })
+              },
+              onError: (e) => toast.error(errorMessage(e)),
+            },
+          )
+        }
+      >
+        Save
+      </Button>
+    </div>
+  )
+}
+
+function PurifyForm({ amount: suggested }: { amount: number }) {
+  const d = useData()
+  const [amount, setAmount] = useState(suggested)
+  const [account, setAccount] = useState(d.activeAccounts[0]?.id ?? 0)
+  const [at, setAt] = useState(localNow())
+  const [note, setNote] = useState('')
+  const pay = usePurify()
+  return (
+    <div className="space-y-4">
+      <Field label="Given">
+        <MoneyInput value={amount} onChange={setAmount} />
+      </Field>
+      <Field label="From">
+        <Select value={account} onChange={setAccount} options={d.activeAccounts.map((a) => ({ value: a.id, label: `${a.icon} ${a.name}` }))} />
+      </Field>
+      <Field label="When">
+        <TextInput type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className="appearance-none text-left" />
+      </Field>
+      <Field label="Note">
+        <TextInput value={note} onChange={(e) => setNote(e.target.value)} placeholder="To whom, or how" maxLength={280} />
+      </Field>
+      <p className="px-1 text-[12px] text-ink-3">Saved in Money as an expense under Dividend purification.</p>
+      <Button
+        size="lg"
+        className="w-full"
+        loading={pay.isPending}
+        onClick={() =>
+          pay.mutate(
+            { amount, accountId: account, occurredAt: at, note },
+            {
+              onSuccess: () => {
+                haptic(15)
+                toast.success('Recorded. May Allah accept it.')
+                closeInvestSheet()
+              },
+              onError: (e) => toast.error(errorMessage(e)),
+            },
+          )
+        }
+      >
+        Record
+      </Button>
     </div>
   )
 }

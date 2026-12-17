@@ -51,6 +51,7 @@ var fundFields = []fundField{
 	{key: "total_income", label: "Total income", required: true, about: "Revenue from operations plus other income"},
 	{key: "receivables", label: "Receivables", required: true, about: "Trade receivables, current and non-current"},
 	{key: "cash_and_bank", label: "Cash and bank balances", required: true, about: "Cash and cash equivalents plus other bank balances"},
+	{key: "inventories", label: "Inventories", about: "Inventories from the balance sheet, zero if none (for zakat on the zakatable share)"},
 	{key: "interest_bearing_investments", label: "Interest-bearing investments",
 		about: "Fixed deposits, bonds, debt mutual funds and loans given (for AAOIFI)"},
 	{key: "other_non_permissible_income", label: "Other income that isn't permissible",
@@ -739,6 +740,8 @@ type stockView struct {
 	// Research: the latest note of each kind, and tasks still open.
 	Notes []researchNote `json:"notes"`
 	Tasks []researchTask `json:"tasks"`
+	// Dividends received from it, with the share to give away.
+	Dividends []dividend `json:"dividends"`
 }
 
 type listingView struct {
@@ -770,7 +773,7 @@ func (a *api) loadAsset(ctx context.Context, id int64) (investAsset, error) {
 }
 
 func (a *api) stock(ctx context.Context, uid int64, x investAsset) (stockView, error) {
-	out := stockView{Asset: x, Versions: []fundVersion{}, Chart: []chartPoint{}, Notes: []researchNote{}, Tasks: []researchTask{}}
+	out := stockView{Asset: x, Versions: []fundVersion{}, Chart: []chartPoint{}, Notes: []researchNote{}, Tasks: []researchTask{}, Dividends: []dividend{}}
 	if x.ISIN != nil {
 		var l listingView
 		err := a.db.QueryRowContext(ctx, `SELECT symbol, name, series, exchange, last_on FROM invest_listings WHERE isin = ?`, *x.ISIN).
@@ -821,6 +824,9 @@ func (a *api) stock(ctx context.Context, uid int64, x investAsset) (stockView, e
 		}
 		if tasks != nil {
 			out.Tasks = tasks
+		}
+		if out.Dividends, err = a.dividendsFor(ctx, uid, x.ID); err != nil {
+			return out, err
 		}
 	}
 	held, err := a.loadHoldings(ctx, uid)
@@ -960,6 +966,9 @@ func (a *api) fundProblems(ctx context.Context, uid, assetID int64, isin string,
 	}
 	if ta > 0 && float64(fig.v("receivables")+fig.v("cash_and_bank")) > float64(ta)*1.02 {
 		p = append(p, fmt.Sprintf("receivables plus cash (%s) come to more than total assets (%s): check the lines and the unit", cr(fig.v("receivables")+fig.v("cash_and_bank")), cr(ta)))
+	}
+	if ta > 0 && fig.has("inventories") && float64(fig.v("receivables")+fig.v("cash_and_bank")+fig.v("inventories")) > float64(ta)*1.02 {
+		p = append(p, fmt.Sprintf("receivables, cash and inventories come to more than total assets (%s): check the lines and the unit", cr(ta)))
 	}
 	if fig.v("interest_income") > fig.v("total_income") {
 		p = append(p, "interest_income is more than total_income")

@@ -360,6 +360,8 @@ var roleCategories = map[string]struct{ kind, name, icon, color string }{
 	labelInterest:    {"income", "Interest", "📈", "#8B5CF6"},
 	"interest-given": {"expense", "Interest given away", "🤲", "#14B8A6"},
 	"zakat":          {"expense", "Zakat", "🌙", "#059669"},
+	"purify":         {"expense", "Dividend purification", "🤲", "#0EA5E9"},
+	"dividend":       {"income", "Dividends", "💸", "#22C55E"},
 	labelCharges:     {"expense", "Bank charges", "🧾", "#64748B"},
 }
 

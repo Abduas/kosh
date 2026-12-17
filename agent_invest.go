@@ -89,7 +89,69 @@ func init() {
 			},
 			run: toolWatchStock,
 		},
+		agentTool{
+			name: "add_dividend",
+			description: "Record a dividend they received (from a bank message or a statement). Kosh works out the share to give away from the company's figures. " +
+				"With account, the income is also added to Money; check list_transactions first so it isn't added twice.",
+			section:   secInvest,
+			write:     true,
+			alsoNeeds: map[string]string{"account": secMoney},
+			params: []toolParam{
+				{name: "symbol", kind: "string", about: "NSE symbol of the company that paid it", required: true},
+				{name: "amount", kind: "number", about: "Rupees that reached the bank", required: true},
+				{name: "received_on", kind: "string", about: "YYYY-MM-DD", required: true},
+				{name: "tds", kind: "number", about: "Rupees of tax held back, if the message says"},
+				{name: "account", kind: "string", about: "The account it was paid into, to add the income to Money too"},
+				{name: "note", kind: "string", about: "Interim or final, per-share amount"},
+			},
+			run: toolAddDividend,
+		},
 	)
+}
+
+func toolAddDividend(ctx context.Context, a *api, c agentCaller, args map[string]any) (any, error) {
+	amount, err := paise(args, "amount")
+	if err != nil {
+		return nil, err
+	}
+	tds, err := paise(args, "tds")
+	if err != nil {
+		return nil, err
+	}
+	in := dividendIn{ReceivedOn: argString(args, "received_on"), Amount: amount, TDS: tds, Note: argString(args, "note"), By: c.name}
+	in.Symbol = argString(args, "symbol")
+	if name := argString(args, "account"); name != "" {
+		lk, err := a.lookups(ctx, c.uid)
+		if err != nil {
+			return nil, err
+		}
+		acc, err := lk.account(name)
+		if err != nil {
+			return nil, err
+		}
+		in.AccountID = acc.ID
+	}
+	if _, err := a.addDividend(ctx, c.uid, in); err != nil {
+		return nil, toolErr(err)
+	}
+	d, err := a.loadDividends(ctx, c.uid)
+	if err != nil {
+		return nil, err
+	}
+	last := d.Dividends[0]
+	for _, x := range d.Dividends {
+		if x.Asset.Symbol == strings.ToUpper(in.Symbol) && x.ReceivedOn == in.ReceivedOn {
+			last = x
+			break
+		}
+	}
+	out := map[string]any{"saved": last.ID, "stock": last.Asset.label(), "amount": rupees(last.Amount), "toPurifyNow": rupees(d.ToPurify)}
+	if last.Purify != nil {
+		out["purifyThisOne"], out["purifyPercent"] = rupees(*last.Purify), last.PurifyPct
+	} else {
+		out["purifyThisOne"] = "Not known yet: Kosh has no figures for this company. submit_fundamentals sends them."
+	}
+	return out, nil
 }
 
 func holdingForAgent(h holding) map[string]any {
@@ -246,7 +308,10 @@ func toolInvestOverview(ctx context.Context, a *api, c agentCaller, _ map[string
 		"rates":  rates,
 		"zakat":  zakat,
 		"holdings": map[string]any{"count": s.Holdings.Count, "cost": r(s.Holdings.Cost), "value": r(s.Holdings.Value), "withoutPrice": s.Holdings.Unpriced,
-			"more": "list_holdings for each one"},
+			"halal": s.Holdings.Halal, "notHalalOrDoubtful": s.Holdings.Flagged, "more": "list_holdings for each one"},
+		"purification": map[string]any{"toGiveAway": r(s.Purify.ToPurify), "owedOnDividends": r(s.Purify.Owed), "given": r(s.Purify.Given),
+			"dividendsThisFinancialYear": r(s.Purify.ThisYear), "dividendsWithoutAPercentage": s.Purify.UnknownCount,
+			"note": "Each dividend's share from income that isn't permissible, by its company's figures; add_dividend records one."},
 		"howToChange": "Plan settings: kosh_api PUT /api/invest/plan with emergencyMonths, emergencyAccountId, buckets [{name, percent}] adding up to 100, " +
 			"zakatOn (YYYY-MM-DD), nisab (silver|gold), stockZakat (market|zakatable). Amounts there are paise.",
 	}

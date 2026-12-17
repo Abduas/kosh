@@ -332,6 +332,9 @@ type holdingTotals struct {
 	Cost     int64 `json:"cost"`
 	Value    int64 `json:"value"` // priced ones at their price, the rest at cost
 	Unpriced int   `json:"unpriced"`
+	// By the last Shariah check: halal, and not halal or doubtful.
+	Halal   int `json:"halal"`
+	Flagged int `json:"flagged"`
 }
 
 func totalHoldings(list []holding) holdingTotals {
