@@ -296,6 +296,9 @@ func toolWorkStatus(ctx context.Context, a *api, c agentCaller, args map[string]
 		if b.PaidOn != nil {
 			m["paidOn"] = *b.PaidOn
 		}
+		if b.InvoiceNo != nil {
+			m["invoiceNo"] = *b.InvoiceNo
+		}
 		bills = append(bills, m)
 	}
 	return map[string]any{

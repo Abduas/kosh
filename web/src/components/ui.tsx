@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { motion } from 'motion/react'
 import { LoaderCircle, ChevronRight, ChevronLeft } from 'lucide-react'
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { goBack } from '../lib/router'
 
 export const cn = clsx
@@ -121,6 +121,19 @@ export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputE
       {...rest}
       className={cn(
         'h-12 w-full rounded-2xl border border-transparent bg-surface-2 px-4 text-[15px] outline-none transition placeholder:text-ink-3 focus:border-accent/50 focus:bg-surface focus:ring-4 focus:ring-accent/10',
+        className,
+      )}
+    />
+  )
+}
+
+export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return (
+    <textarea
+      rows={3}
+      {...rest}
+      className={cn(
+        'block w-full resize-none rounded-2xl border border-transparent bg-surface-2 px-4 py-3 text-[15px] leading-snug outline-none transition placeholder:text-ink-3 focus:border-accent/50 focus:bg-surface focus:ring-4 focus:ring-accent/10',
         className,
       )}
     />

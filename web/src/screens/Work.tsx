@@ -1,6 +1,8 @@
-import { Briefcase, ChevronRight, ExternalLink, Globe, Lock, LockOpen, MessageCircle, Pencil, Plus, RefreshCw, Settings as SettingsIcon, TriangleAlert, Undo2 } from 'lucide-react'
+import { Briefcase, ChevronRight, ExternalLink, FileText, Globe, Lock, LockOpen, MessageCircle, Pencil, Plus, RefreshCw, Settings as SettingsIcon, TriangleAlert, Undo2 } from 'lucide-react'
+import { AnimatePresence } from 'motion/react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { InvoiceViewer } from '../components/InvoiceViewer'
 import { BigAmount } from '../components/Money'
 import { Sheet } from '../components/Sheet'
 import { Avatar, Button, Card, EmptyState, Glyph, IconButton, ListRow, ScreenHeader, SectionTitle, Segmented, Skeleton, cn } from '../components/ui'
@@ -63,6 +65,7 @@ function ItemRow({ it, w, showClient = true }: { it: WorkItem; w: Work; showClie
 
 function BillRow({ b, w, showClient = true }: { b: WorkBill; w: Work; showClient?: boolean }) {
   const [open, setOpen] = useState(false)
+  const [invoice, setInvoice] = useState(false)
   const client = clientOf(w, b.clientId)
   const st = billState(b, w.today)
   return (
@@ -81,8 +84,9 @@ function BillRow({ b, w, showClient = true }: { b: WorkBill; w: Work; showClient
         right={<span className={cn('shrink-0 text-[15px] font-semibold tnum', b.status !== 'open' && 'text-ink-3')}>{money(billTotal(b))}</span>}
       />
       <Sheet open={open} onOpenChange={setOpen} title={b.title} description={`${client?.name ?? ''} · ${money(billTotal(b))}${b.tax ? ` incl. ${money(b.tax)} GST` : ''}`}>
-        {open && <BillActions b={b} w={w} onDone={() => setOpen(false)} />}
+        {open && <BillActions b={b} w={w} onDone={() => setOpen(false)} onInvoice={() => { setOpen(false); setInvoice(true) }} />}
       </Sheet>
+      <AnimatePresence>{invoice && <InvoiceViewer bill={b} client={client} onClose={() => setInvoice(false)} />}</AnimatePresence>
     </>
   )
 }
@@ -94,7 +98,7 @@ function BillGlyph({ b, w }: { b: WorkBill; w: Work }) {
   return it ? <ItemGlyph kind={it.kind} /> : <Glyph icon="🧾" color="#EC4899" />
 }
 
-function BillActions({ b, w, onDone }: { b: WorkBill; w: Work; onDone: () => void }) {
+function BillActions({ b, w, onDone, onInvoice }: { b: WorkBill; w: Work; onDone: () => void; onInvoice: () => void }) {
   const d = useData()
   const requested = useWorkAction<WorkBill>('bills', 'requested')
   const unpay = useWorkAction<WorkBill>('bills', 'unpay')
@@ -127,6 +131,13 @@ function BillActions({ b, w, onDone }: { b: WorkBill; w: Work; onDone: () => voi
           {row(<span className="text-[18px]">✅</span>, 'Mark paid', 'Add it to Money as income', () => { onDone(); openWorkSheet({ kind: 'pay', bill: b }) })}
         </>
       )}
+      {b.status !== 'waived' &&
+        row(
+          <FileText className="size-5 text-accent" />,
+          'Invoice',
+          `${b.invoiceNo ? `${b.invoiceNo} · ` : ''}${b.status === 'paid' ? 'Marked paid, to print or send' : 'PDF to send or print, with a UPI QR'}`,
+          onInvoice,
+        )}
       {b.status === 'paid' &&
         row(<Undo2 className="size-5" />, 'Not paid after all', b.transactionId ? 'Also removes the income from Money' : 'Opens it again', () =>
           unpay.mutate({ id: b.id }, { onSuccess: () => { toast.success('Open again'); onDone() } }),

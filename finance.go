@@ -249,6 +249,8 @@ var allowedPrefs = map[string]func(any) bool{
 	// Work: the name on payment requests, and GST. GST is only charged with
 	// a GSTIN (gstRate in work.go), at a rate in percent like 18.
 	"businessName": func(v any) bool { s, ok := v.(string); return ok && utf8.RuneCountInString(s) <= 80 },
+	// Lines under the name on invoices: address, phone, email.
+	"businessAddress": func(v any) bool { s, ok := v.(string); return ok && utf8.RuneCountInString(s) <= 300 },
 	"gstOn":        func(v any) bool { _, ok := v.(bool); return ok },
 	"gstin":        func(v any) bool { s, ok := v.(string); return ok && (s == "" || gstinRe.MatchString(s)) },
 	"gstRate": func(v any) bool {

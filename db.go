@@ -912,6 +912,14 @@ var migrations = []string{
 		zakat TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (user_id, asset_id)
 	);`,
+
+	// Invoices (work_invoice.go): a bill gets its invoice number the first
+	// time one is made from it, numbered per financial year (INV/26-27/001),
+	// and keeps it. A client gets an address for the Bill to block.
+	`ALTER TABLE work_bills ADD COLUMN invoice_no TEXT;
+	ALTER TABLE work_bills ADD COLUMN invoiced_on TEXT;
+	CREATE UNIQUE INDEX work_bills_invoice ON work_bills(user_id, invoice_no) WHERE invoice_no IS NOT NULL;
+	ALTER TABLE work_clients ADD COLUMN address TEXT NOT NULL DEFAULT '';`,
 }
 
 func migrate(db *sql.DB) error {

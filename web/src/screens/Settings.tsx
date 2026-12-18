@@ -3,7 +3,7 @@ import { BookOpenCheck, Bot, Check, Download, FlaskConical, HandCoins, LineChart
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Sheet } from '../components/Sheet'
-import { Avatar, Button, Field, ListRow, ScreenHeader, SectionTitle, Segmented, TextInput, Toggle, cn } from '../components/ui'
+import { Avatar, Button, Field, ListRow, ScreenHeader, SectionTitle, Segmented, TextArea, TextInput, Toggle, cn } from '../components/ui'
 import { api, type AuthStatus, type Bootstrap, type MergeOffer, type Prefs, type User } from '../lib/api'
 import { ordinal } from '../lib/format'
 import { hasFinance, hasVehicles, lastSpace, modulesOf, rememberSpace } from '../lib/vehicles'
@@ -653,12 +653,13 @@ function InvestSettings() {
   )
 }
 
-/** Work: the name on payment requests, and GST once registered. */
+/** Work: the name and address on invoices and payment requests, and GST once registered. */
 function WorkSettings() {
   const d = useData()
   const update = useUpdateMe()
   const prefs = d.user.prefs
   const [business, setBusiness] = useState(prefs.businessName ?? '')
+  const [address, setAddress] = useState(prefs.businessAddress ?? '')
   const [gstin, setGstin] = useState(prefs.gstin ?? '')
   const [rate, setRate] = useState(String(prefs.gstRate ?? 18))
   const gstinOk = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)
@@ -667,8 +668,19 @@ function WorkSettings() {
       <SectionTitle title="Work" />
       <div className="overflow-hidden rounded-[22px] bg-surface shadow-card">
         <div className="px-4 py-3">
-          <Field label="Business name" hint="Signs your payment requests. Your UPI ID (below) is added to them too.">
+          <Field label="Business name" hint="Heads your invoices and signs payment requests. Your UPI ID (below) is added to both.">
             <TextInput value={business} onChange={(e) => setBusiness(e.target.value)} onBlur={() => business !== (prefs.businessName ?? '') && update.mutate({ prefs: { businessName: business.trim() } })} placeholder="Abdullah Web Studio" maxLength={80} />
+          </Field>
+        </div>
+        <div className="border-t border-line px-4 py-3">
+          <Field label="On invoices, under the name" hint="Your address, phone and email, a line each.">
+            <TextArea
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              onBlur={() => address.trim() !== (prefs.businessAddress ?? '') && update.mutate({ prefs: { businessAddress: address.trim() } })}
+              placeholder={'MG Road, Kochi 682016\n+91 98470 12345\nhello@example.com'}
+              maxLength={300}
+            />
           </Field>
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3">

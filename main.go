@@ -152,6 +152,7 @@ func newServer(db *sql.DB) http.Handler {
 	for _, r := range workRoutes {
 		mux.HandleFunc(r.pattern, a.authed(r.h(a)))
 	}
+	mux.HandleFunc("GET /api/work/bills/{id}/invoice.pdf", a.authed(a.workInvoicePDF))
 
 	// Invest: the money plan, goals, gold and silver, zakat, holdings.
 	for _, r := range investRoutes {

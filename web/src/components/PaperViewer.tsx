@@ -96,7 +96,7 @@ function ImageView({ blob }: { blob: Blob }) {
   return url ? <img src={url} alt="" className="mx-auto max-h-full w-full object-contain" /> : null
 }
 
-function PdfPages({ blob }: { blob: Blob }) {
+export function PdfPages({ blob }: { blob: Blob }) {
   const box = useRef<HTMLDivElement>(null)
   const [password, setPassword] = useState('')
   const [tryPassword, setTryPassword] = useState<string | undefined>()

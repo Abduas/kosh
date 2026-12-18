@@ -11,7 +11,7 @@ import { shortDay } from '../lib/vehicles'
 import { billingKinds, billTotal, everyLabel, itemKinds, projectStatuses } from '../lib/work'
 import { ColorPicker, MoneyInput } from './Forms'
 import { Sheet } from './Sheet'
-import { Button, Field, Glyph, Segmented, TextInput, Toggle, cn } from './ui'
+import { Button, Field, Glyph, Segmented, TextArea, TextInput, Toggle, cn } from './ui'
 
 /** Hosts every Work sheet; open one with openWorkSheet. */
 export function WorkSheets() {
@@ -174,11 +174,12 @@ function ClientForm({ client }: { client?: WorkClient }) {
   const [company, setCompany] = useState(client?.company ?? '')
   const [phone, setPhone] = useState(client?.phone ?? '')
   const [email, setEmail] = useState(client?.email ?? '')
+  const [address, setAddress] = useState(client?.address ?? '')
   const [note, setNote] = useState(client?.note ?? '')
   const [color, setColor] = useState(client?.color ?? clientColors[count % clientColors.length])
   const submit = () =>
     save.mutate(
-      { id: client?.id, body: { name, company, phone, email, note, color } },
+      { id: client?.id, body: { name, company, phone, email, address, note, color } },
       {
         onSuccess: (c) => {
           done(client ? 'Saved' : `${c.name} added`)
@@ -199,6 +200,9 @@ function ClientForm({ client }: { client?: WorkClient }) {
       </Field>
       <Field label="Email">
         <TextInput value={email} onChange={(e) => setEmail(e.target.value.trim())} placeholder="ahmed@example.com" inputMode="email" autoCapitalize="none" maxLength={120} />
+      </Field>
+      <Field label="Address" hint="Printed under their name on invoices.">
+        <TextArea value={address} onChange={(e) => setAddress(e.target.value)} placeholder={'Broadway\nErnakulam, Kerala 682031'} maxLength={300} />
       </Field>
       <Field label="Note">
         <TextInput value={note} onChange={(e) => setNote(e.target.value)} placeholder="Prefers calls after 6" maxLength={1000} />

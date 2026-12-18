@@ -23,6 +23,8 @@ export type Prefs = {
   payApps?: string[]
   /** Work: the name on payment requests. */
   businessName?: string
+  /** Work: lines under the name on invoices (address, phone, email). */
+  businessAddress?: string
   /** Work: charge GST on bills. Only applies with a GSTIN. */
   gstOn?: boolean
   gstin?: string
@@ -488,7 +490,7 @@ export type ItemKind = 'domain' | 'hosting' | 'ssl' | 'email' | 'server' | 'app_
 /** mine: you pay; bill: you pay and bill the client; client: they pay the provider; amc: in their AMC. */
 export type Billing = 'mine' | 'bill' | 'client' | 'amc'
 
-export type WorkClient = { id: number; name: string; company: string; phone: string; email: string; note: string; color: string; archived: boolean; createdAt: string }
+export type WorkClient = { id: number; name: string; company: string; phone: string; email: string; address: string; note: string; color: string; archived: boolean; createdAt: string }
 export type WorkProject = { id: number; clientId: number | null; name: string; url: string; status: ProjectStatus; startedOn: string | null; note: string; createdAt: string }
 export type WorkLogin = { id: number; provider: string; username: string; owner: 'me' | 'client'; clientId: number | null; savedIn: string; twoFactor: boolean; note: string; createdAt: string }
 export type WorkItem = {
@@ -536,6 +538,9 @@ export type WorkBill = {
   transactionId: number | null
   accountId: number | null
   note: string
+  /** Set the first time an invoice is made from the bill, like INV/26-27/001. */
+  invoiceNo: string | null
+  invoicedOn: string | null
   createdAt: string
 }
 export type Work = {

@@ -33,6 +33,7 @@ type workClient struct {
 	Company   string `json:"company"`
 	Phone     string `json:"phone"`
 	Email     string `json:"email"`
+	Address   string `json:"address"`
 	Note      string `json:"note"`
 	Color     string `json:"color"`
 	Archived  bool   `json:"archived"`
@@ -131,6 +132,8 @@ type workBill struct {
 	TransactionID *int64  `json:"transactionId"`
 	AccountID     *int64  `json:"accountId"`
 	Note          string  `json:"note"`
+	InvoiceNo     *string `json:"invoiceNo"`  // set the first time an invoice is made
+	InvoicedOn    *string `json:"invoicedOn"` // the invoice's date
 	CreatedAt     string  `json:"createdAt"`
 }
 
@@ -261,10 +264,10 @@ func scanAll[T any](rows *sql.Rows, err error, scan func(*sql.Rows) (T, error)) 
 }
 
 func (a *api) loadWorkClients(ctx context.Context, uid, onlyID int64) ([]workClient, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, company, phone, email, note, color, archived, created_at FROM work_clients
+	rows, err := a.db.QueryContext(ctx, `SELECT id, name, company, phone, email, address, note, color, archived, created_at FROM work_clients
 		WHERE user_id = ? AND (? = 0 OR id = ?) ORDER BY archived, name COLLATE NOCASE, id`, uid, onlyID, onlyID)
 	return scanAll(rows, err, func(r *sql.Rows) (c workClient, err error) {
-		err = r.Scan(&c.ID, &c.Name, &c.Company, &c.Phone, &c.Email, &c.Note, &c.Color, &c.Archived, &c.CreatedAt)
+		err = r.Scan(&c.ID, &c.Name, &c.Company, &c.Phone, &c.Email, &c.Address, &c.Note, &c.Color, &c.Archived, &c.CreatedAt)
 		return
 	})
 }
@@ -333,12 +336,12 @@ func (a *api) loadWorkPlans(ctx context.Context, uid, onlyID int64) ([]workPlan,
 
 func (a *api) loadWorkBills(ctx context.Context, uid, onlyID int64) ([]workBill, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT b.id, b.client_id, b.project_id, b.source, b.source_id, b.period, b.title, b.amount, b.tax, b.due_on, b.status,
-		b.requested_on, b.paid_on, b.transaction_id, t.account_id, b.note, b.created_at
+		b.requested_on, b.paid_on, b.transaction_id, t.account_id, b.note, b.invoice_no, b.invoiced_on, b.created_at
 		FROM work_bills b LEFT JOIN transactions t ON t.id = b.transaction_id
 		WHERE b.user_id = ? AND (? = 0 OR b.id = ?) ORDER BY b.status != 'open', b.due_on, b.id`, uid, onlyID, onlyID)
 	return scanAll(rows, err, func(r *sql.Rows) (b workBill, err error) {
 		err = r.Scan(&b.ID, &b.ClientID, &b.ProjectID, &b.Source, &b.SourceID, &b.Period, &b.Title, &b.Amount, &b.Tax, &b.DueOn, &b.Status,
-			&b.RequestedOn, &b.PaidOn, &b.TransactionID, &b.AccountID, &b.Note, &b.CreatedAt)
+			&b.RequestedOn, &b.PaidOn, &b.TransactionID, &b.AccountID, &b.Note, &b.InvoiceNo, &b.InvoicedOn, &b.CreatedAt)
 		return
 	})
 }
@@ -414,6 +417,7 @@ type workClientInput struct {
 	Company  *string `json:"company"`
 	Phone    *string `json:"phone"`
 	Email    *string `json:"email"`
+	Address  *string `json:"address"` // for invoices
 	Note     *string `json:"note"`
 	Color    *string `json:"color"`
 	Archived *bool   `json:"archived"`
@@ -438,6 +442,11 @@ func (in workClientInput) apply(c *workClient) (err error) {
 	}
 	if in.Email != nil {
 		if c.Email, err = cleanEmail(*in.Email); err != nil {
+			return
+		}
+	}
+	if in.Address != nil {
+		if c.Address, err = cleanText(*in.Address, "Address", 300); err != nil {
 			return
 		}
 	}
@@ -468,8 +477,8 @@ func (a *api) createWorkClient(w http.ResponseWriter, r *http.Request, uid int64
 		respondErr(w, err)
 		return
 	}
-	res, err := a.db.ExecContext(r.Context(), `INSERT INTO work_clients (user_id, name, company, phone, email, note, color, archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		uid, c.Name, c.Company, c.Phone, c.Email, c.Note, c.Color, c.Archived)
+	res, err := a.db.ExecContext(r.Context(), `INSERT INTO work_clients (user_id, name, company, phone, email, address, note, color, archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		uid, c.Name, c.Company, c.Phone, c.Email, c.Address, c.Note, c.Color, c.Archived)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -498,8 +507,8 @@ func (a *api) updateWorkClient(w http.ResponseWriter, r *http.Request, uid int64
 		respondErr(w, err)
 		return
 	}
-	if _, err := a.db.ExecContext(r.Context(), `UPDATE work_clients SET name = ?, company = ?, phone = ?, email = ?, note = ?, color = ?, archived = ? WHERE id = ? AND user_id = ?`,
-		c.Name, c.Company, c.Phone, c.Email, c.Note, c.Color, c.Archived, id, uid); err != nil {
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE work_clients SET name = ?, company = ?, phone = ?, email = ?, address = ?, note = ?, color = ?, archived = ? WHERE id = ? AND user_id = ?`,
+		c.Name, c.Company, c.Phone, c.Email, c.Address, c.Note, c.Color, c.Archived, id, uid); err != nil {
 		serverError(w, err)
 		return
 	}
@@ -1643,4 +1652,5 @@ var workRoutes = []koshRoute{
 	{"POST /api/work/bills/{id}/pay", func(a *api) authedHandler { return a.payWorkBill }},
 	{"POST /api/work/bills/{id}/unpay", func(a *api) authedHandler { return a.unpayWorkBill }},
 	{"POST /api/work/bills/{id}/requested", func(a *api) authedHandler { return a.requestedWorkBill }},
+	{"POST /api/work/bills/{id}/invoice", func(a *api) authedHandler { return a.issueWorkInvoice }},
 }
