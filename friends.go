@@ -71,6 +71,19 @@ func (e loanEntry) sig() string {
 	return e.Kind + "|" + strconv.FormatInt(e.Amount, 10)
 }
 
+// moneyWay is which way the money went. People name the same payment
+// differently: handing back what you owed is "lent" to one and "paid back"
+// to another. The balance comes out the same.
+var moneyWay = map[string]string{"lend": "out", "repay": "out", "borrow": "in", "collect": "in"}
+
+// agree tells whether two sigs say the same thing: the same amount, the same
+// way. Stored sigs (pair_sig) keep the kind, so compare them with this.
+func agree(a, b string) bool {
+	kindA, amountA, _ := strings.Cut(a, "|")
+	kindB, amountB, _ := strings.Cut(b, "|")
+	return amountA == amountB && (kindA == kindB || (moneyWay[kindA] != "" && moneyWay[kindA] == moneyWay[kindB]))
+}
+
 func (e loanEntry) day() string {
 	if len(e.OccurredAt) >= 10 {
 		return e.OccurredAt[:10]
@@ -259,7 +272,7 @@ func compareLoans(pid int64, mine, theirs []loanEntry, dismissed map[int64]strin
 		t := theirs[i]
 		view := t.mirrored()
 		if m := partner(t, mineByID); m != nil {
-			if view.sig() == m.sig() || t.sig() == t.pairSig {
+			if agree(view.sig(), m.sig()) || agree(t.sig(), t.pairSig) {
 				continue
 			}
 			key := "c:" + view.sig() + "/" + m.sig()
@@ -277,23 +290,37 @@ func compareLoans(pid int64, mine, theirs []loanEntry, dismissed map[int64]strin
 		if dismissed[t.ID] == key {
 			continue
 		}
-		it := friendItem{Type: "new", PersonID: pid, Theirs: &view, key: key}
-		var best *loanEntry
-		for j := range mine {
-			m := &mine[j]
-			if used[m.ID] || (m.pairID != nil && !broken[m.ID]) || m.Kind != view.Kind || m.Amount != view.Amount {
+		items = append(items, friendItem{Type: "new", PersonID: pid, Theirs: &view, key: key})
+	}
+	// Guess which new ones you already have. The same kind of entry first,
+	// whenever it was; then the same money under another name, but only from
+	// around the same days: a loan and its repayment can be the same amount.
+	for _, sameKind := range []bool{true, false} {
+		for i := range items {
+			it := &items[i]
+			if it.Type != "new" || it.Match != nil {
 				continue
 			}
-			if best == nil || daysApart(m.day(), view.day()) < daysApart(best.day(), view.day()) {
-				best = m
+			var best *loanEntry
+			for j := range mine {
+				m := &mine[j]
+				if used[m.ID] || !agree(m.sig(), it.Theirs.sig()) {
+					continue
+				}
+				apart := daysApart(m.day(), it.Theirs.day())
+				if m.Kind != it.Theirs.Kind && (sameKind || apart > otherNameDays) {
+					continue
+				}
+				if best == nil || apart < daysApart(best.day(), it.Theirs.day()) {
+					best = m
+				}
+			}
+			if best != nil {
+				used[best.ID] = true
+				match := *best
+				it.Match = &match
 			}
 		}
-		if best != nil {
-			used[best.ID] = true
-			match := *best
-			it.Match = &match
-		}
-		items = append(items, it)
 	}
 	for _, m := range mine {
 		if broken[m.ID] && !used[m.ID] {
@@ -304,6 +331,10 @@ func compareLoans(pid int64, mine, theirs []loanEntry, dismissed map[int64]strin
 	sort.SliceStable(items, func(i, j int) bool { return items[i].day() > items[j].day() })
 	return items
 }
+
+// otherNameDays is how far apart two entries of different kinds can be and
+// still be offered as the same payment.
+const otherNameDays = 7
 
 func daysApart(a, b string) float64 {
 	ta, err1 := time.Parse("2006-01-02", a)
@@ -448,7 +479,7 @@ func (a *api) resolveFriendUpdate(w http.ResponseWriter, r *http.Request, uid in
 		}
 		// If they differ, both are asked which is right.
 		mineSig, theirSig := "", ""
-		if m.sig() == item.Theirs.sig() {
+		if agree(m.sig(), item.Theirs.sig()) {
 			mineSig, theirSig = m.sig(), item.Theirs.mirrored().sig()
 		}
 		if !pairEntries(ctx, tx, w, uid, m.ID, mineSig, l.theirUser, item.Theirs.ID, theirSig) {

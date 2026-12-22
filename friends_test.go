@@ -269,3 +269,81 @@ func TestFriendWriteOff(t *testing.T) {
 		t.Fatalf("after write-off: %+v %+v", boot.People[0], sbi)
 	}
 }
+
+// You owed Rahul ₹1,750 and gave it back. He noted "got back"; you noted
+// "lent". It's one payment, so you're asked if it's the same, not told to
+// add it again.
+func TestFriendSamePaymentOtherName(t *testing.T) {
+	f := newFriends(t)
+	var linked struct{ PersonID int64 }
+	f.friend.do("POST", "/api/share/"+f.token+"/link", map[string]any{}, 200, &linked)
+	f.theirOne = linked.PersonID
+	loan := f.lend(f.friend, "lend", 175000, "2026-12-16T10:00")
+	f.me.do("POST", "/api/friends/resolve", map[string]any{"action": "add", "theirId": loan, "accountId": f.myBank}, 204, nil)
+
+	mine := f.lend(f.me, "lend", 175000, "2026-12-17T20:00")
+	theirs := f.lend(f.friend, "collect", 175000, "2026-12-17T21:00")
+
+	// Both are asked, and either one's yes settles it for both.
+	box := f.inbox(f.friend)
+	if len(box.Items) != 1 || box.Items[0].Match == nil || box.Items[0].Match.ID != theirs {
+		t.Fatalf("friend inbox %+v", box)
+	}
+	box = f.inbox(f.me)
+	if len(box.Items) != 1 || box.Items[0].Theirs.Kind != "repay" || box.Items[0].Match == nil || box.Items[0].Match.ID != mine {
+		t.Fatalf("my inbox %+v", box)
+	}
+	f.me.do("POST", "/api/friends/resolve", map[string]any{"action": "match", "theirId": theirs, "mineId": mine}, 204, nil)
+	if a, b := len(f.inbox(f.me).Items), len(f.inbox(f.friend).Items); a != 0 || b != 0 {
+		t.Fatalf("still asking: me %d, friend %d", a, b)
+	}
+	var boot struct{ People []person }
+	f.me.do("GET", "/api/bootstrap", nil, 200, &boot)
+	if boot.People[0].Balance != 0 || *boot.People[0].TheirBalance != 0 {
+		t.Fatalf("balances %+v", boot.People[0])
+	}
+
+	// Paired, a changed amount still shows, only to the other side.
+	f.friend.do("PATCH", "/api/transactions/"+itoa(theirs), map[string]any{"amount": 170000, "personId": f.theirOne}, 200, nil)
+	if box := f.inbox(f.me); len(box.Items) != 1 || box.Items[0].Type != "changed" {
+		t.Fatalf("after change %+v", box)
+	}
+	if n := len(f.inbox(f.friend).Items); n != 0 {
+		t.Fatalf("their own change in their inbox: %d", n)
+	}
+}
+
+func TestCompareLoansGuesses(t *testing.T) {
+	at := func(id int64, kind, day string) loanEntry {
+		return loanEntry{ID: id, Kind: kind, Amount: 175000, OccurredAt: day + "T10:00"}
+	}
+	// match is which of mine is offered for each of theirs.
+	match := func(mine, theirs []loanEntry) map[int64]int64 {
+		got := map[int64]int64{}
+		for _, it := range compareLoans(1, mine, theirs, nil) {
+			if it.Match != nil {
+				got[it.Theirs.ID] = it.Match.ID
+			}
+		}
+		return got
+	}
+	// The same kind wins over the same money under another name, even when
+	// the other name is nearer or comes up first.
+	got := match(
+		[]loanEntry{at(1, "lend", "2026-12-17")},
+		[]loanEntry{at(11, "borrow", "2026-12-18"), at(10, "collect", "2026-12-17")})
+	if len(got) != 1 || got[11] != 1 {
+		t.Fatalf("same kind first: %v", got)
+	}
+	// Money the other way is never the same payment.
+	if got := match([]loanEntry{at(1, "borrow", "2026-12-17")}, []loanEntry{at(10, "collect", "2026-12-17")}); len(got) != 0 {
+		t.Fatalf("opposite way: %v", got)
+	}
+	// Another name from weeks away isn't offered; the same kind is.
+	if got := match([]loanEntry{at(1, "lend", "2026-11-01")}, []loanEntry{at(10, "collect", "2026-12-17")}); len(got) != 0 {
+		t.Fatalf("weeks apart: %v", got)
+	}
+	if got := match([]loanEntry{at(1, "lend", "2026-11-01")}, []loanEntry{at(10, "borrow", "2026-12-17")}); got[10] != 1 {
+		t.Fatalf("same kind, weeks apart: %v", got)
+	}
+}

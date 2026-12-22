@@ -303,10 +303,13 @@ function UpdateRow({ item, first, className, onAdd }: { item: FriendItem; first:
             </p>
           )}
           {item.type === 'new' && item.match && (
-            <p className="mt-0.5 text-[13px] text-ink-2">
-              You have one like it from {shortDate(item.match.occurredAt.slice(0, 10))}
-              {item.match.note && ` (${item.match.note})`}
-            </p>
+            <div className="mt-2 text-[13px]">
+              <p className="font-semibold text-ink">Is this the same as yours?</p>
+              <p className="text-ink-2">
+                {loanPhrase(item.match.kind, first)} {money(item.match.amount)} · {shortDate(item.match.occurredAt.slice(0, 10))}
+                {item.match.note && ` · ${item.match.note}`}
+              </p>
+            </div>
           )}
         </div>
         <Amount value={e.amount} tone={loanIn(e.kind) ? 'pos' : 'none'} className="pt-4 text-[16px] font-semibold" />
@@ -316,11 +319,11 @@ function UpdateRow({ item, first, className, onAdd }: { item: FriendItem; first:
           <>
             {item.match ? (
               <Button size="sm" loading={busy === 'match'} onClick={() => act('match', 'Linked with your entry')}>
-                That's the one
+                Yes, same
               </Button>
             ) : null}
             <Button size="sm" variant={item.match ? 'secondary' : 'primary'} onClick={() => onAdd(item.theirs!)}>
-              {item.match ? 'Add as new' : 'Add'}
+              {item.match ? 'No, add it' : 'Add'}
             </Button>
             <Button size="sm" variant="ghost" loading={busy === 'dismiss'} onClick={() => act('dismiss', 'Ignored')}>
               Not right
