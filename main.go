@@ -118,6 +118,7 @@ func newServer(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /api/share/{token}", a.viewShare)
 	mux.HandleFunc("POST /api/share/{token}/link", a.authed(a.linkShare))
 	mux.HandleFunc("GET /api/friends", a.authed(a.listFriendUpdates))
+	mux.HandleFunc("GET /api/friends/{id}/choices", a.authed(a.friendChoices))
 	mux.HandleFunc("POST /api/friends/resolve", a.authed(a.resolveFriendUpdate))
 
 	mux.HandleFunc("GET /api/transactions", a.authed(a.listTransactions))

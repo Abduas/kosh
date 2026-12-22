@@ -133,6 +133,10 @@ export type FriendItem = {
   theirs?: LoanEntry
   mine?: LoanEntry
   match?: LoanEntry
+  /** How many of your entries a new one could be (GET /api/friends/{id}/choices). */
+  free?: number
+  /** A changed one you matched by hand, whose copies never agreed. */
+  differs?: boolean
 }
 
 export type ShareView = {

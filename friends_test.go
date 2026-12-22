@@ -52,6 +52,9 @@ type inbox struct {
 		Theirs *loanEntry
 		Mine   *loanEntry
 		Match  *loanEntry
+
+		Free    int
+		Differs bool
 	}
 }
 
@@ -345,5 +348,60 @@ func TestCompareLoansGuesses(t *testing.T) {
 	}
 	if got := match([]loanEntry{at(1, "lend", "2026-11-01")}, []loanEntry{at(10, "borrow", "2026-12-17")}); got[10] != 1 {
 		t.Fatalf("same kind, weeks apart: %v", got)
+	}
+}
+
+// Rahul noted ₹1,700 and you ₹1,750. Kosh can't guess that's one payment,
+// so you pick yours, and then both are asked which amount is right.
+func TestFriendPickOwnEntry(t *testing.T) {
+	f := newFriends(t)
+	var linked struct{ PersonID int64 }
+	f.friend.do("POST", "/api/share/"+f.token+"/link", map[string]any{}, 200, &linked)
+	f.theirOne = linked.PersonID
+	paired := f.lend(f.friend, "lend", 170000, "2026-12-15T10:00")
+	f.me.do("POST", "/api/friends/resolve", map[string]any{"action": "add", "theirId": paired, "accountId": f.myBank}, 204, nil)
+	otherWay := f.lend(f.me, "borrow", 170000, "2026-12-17T10:00")
+	far := f.lend(f.me, "lend", 90000, "2026-12-17T10:00")
+	mine := f.lend(f.me, "lend", 175000, "2026-12-10T20:00")
+	theirs := f.lend(f.friend, "collect", 170000, "2026-12-17T21:00")
+
+	box := f.inbox(f.me)
+	if len(box.Items) != 1 || box.Items[0].Match != nil || box.Items[0].Free != 3 {
+		t.Fatalf("my inbox %+v", box)
+	}
+	// Likeliest first; the one already paired isn't offered.
+	var choices struct{ Entries []loanEntry }
+	f.me.do("GET", "/api/friends/"+itoa(theirs)+"/choices", nil, 200, &choices)
+	if e := choices.Entries; len(e) != 3 || e[0].ID != mine || e[1].ID != far || e[2].ID != otherWay {
+		t.Fatalf("choices %+v", e)
+	}
+	// Nobody else gets anything from it.
+	other := newClient(t, f.me.srv)
+	other.do("POST", "/api/auth/signup", map[string]string{"name": "Sam", "username": "sam", "password": "password123"}, 201, nil)
+	other.do("GET", "/api/friends/"+itoa(theirs)+"/choices", nil, 200, &choices)
+	if len(choices.Entries) != 0 {
+		t.Fatalf("a stranger sees %+v", choices.Entries)
+	}
+
+	f.me.do("POST", "/api/friends/resolve", map[string]any{"action": "match", "theirId": theirs, "mineId": mine}, 204, nil)
+	box = f.inbox(f.me)
+	if len(box.Items) != 1 || box.Items[0].Type != "changed" || !box.Items[0].Differs || box.Items[0].Mine.ID != mine {
+		t.Fatalf("which is right, me: %+v", box)
+	}
+	var asked bool
+	for _, it := range f.inbox(f.friend).Items {
+		asked = asked || (it.Type == "changed" && it.Differs && it.Theirs.ID == mine)
+	}
+	if !asked {
+		t.Fatal("the friend isn't asked which is right")
+	}
+	f.me.do("POST", "/api/friends/resolve", map[string]any{"action": "update", "theirId": theirs}, 204, nil)
+	if n := len(f.inbox(f.me).Items); n != 0 {
+		t.Fatalf("after update: %d", n)
+	}
+	// Agreed now, so a later edit is a change, not a difference.
+	f.friend.do("PATCH", "/api/transactions/"+itoa(theirs), map[string]any{"amount": 160000, "personId": f.theirOne}, 200, nil)
+	if box := f.inbox(f.me); len(box.Items) != 1 || box.Items[0].Type != "changed" || box.Items[0].Differs {
+		t.Fatalf("after a change %+v", box)
 	}
 }

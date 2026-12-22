@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Check, Copy, Link2, Mail, MessageCircle, QrCode as QrIcon, RefreshCw, Share2, Unlink } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -256,25 +256,38 @@ export function TheirSide({ person }: { person: Person }) {
 
 /** What linked friends have that you don't, with what to do about each. */
 export function FriendUpdates({ items, person }: { items: FriendItem[]; person: Person }) {
-  const [adding, setAdding] = useState<LoanEntry | null>(null)
+  const [sheet, setSheet] = useState<{ item: FriendItem; pick: boolean } | null>(null)
   if (items.length === 0) return null
   const first = firstName(person.name)
+  const entry = sheet?.item.theirs
+  const says = entry && `${loanPhrase(entry.kind, first)} ${money(entry.amount)} · ${shortDate(entry.occurredAt.slice(0, 10))}`
   return (
     <div className="mt-6">
       <h2 className="mb-2.5 px-1 text-[13px] font-semibold uppercase tracking-[0.06em] text-ink-3">From {first}'s Kosh</h2>
       <div className="overflow-hidden rounded-[22px] bg-surface shadow-card">
         {items.map((it, i) => (
-          <UpdateRow key={`${it.type}-${it.theirs?.id ?? it.mine?.id}`} item={it} first={first} className={i > 0 ? 'border-t border-line' : ''} onAdd={setAdding} />
+          <UpdateRow key={`${it.type}-${it.theirs?.id ?? it.mine?.id}`} item={it} first={first} className={i > 0 ? 'border-t border-line' : ''} onOpen={(pick) => setSheet({ item: it, pick })} />
         ))}
       </div>
-      <Sheet open={!!adding} onOpenChange={(o) => !o && setAdding(null)} title="Add to your Kosh" description={adding ? `${loanPhrase(adding.kind, first)} ${money(adding.amount)}` : undefined}>
-        {adding && <AddForm entry={adding} first={first} onDone={() => setAdding(null)} />}
+      <Sheet open={!!sheet} onOpenChange={(o) => !o && setSheet(null)} title={sheet?.pick ? 'Which one is it?' : 'Add to your Kosh'} description={says}>
+        {sheet && entry && sheet.pick && <PickMine entry={entry} first={first} onDone={() => setSheet(null)} />}
+        {sheet && entry && !sheet.pick && (
+          <>
+            <AddForm entry={entry} first={first} onDone={() => setSheet(null)} />
+            {/* The guess was wrong, but it can still be another one of yours. */}
+            {sheet.item.match && (sheet.item.free ?? 0) > 1 && (
+              <Button variant="ghost" className="mt-2 w-full" onClick={() => setSheet({ ...sheet, pick: true })}>
+                I already have this
+              </Button>
+            )}
+          </>
+        )}
       </Sheet>
     </div>
   )
 }
 
-function UpdateRow({ item, first, className, onAdd }: { item: FriendItem; first: string; className?: string; onAdd: (e: LoanEntry) => void }) {
+function UpdateRow({ item, first, className, onOpen }: { item: FriendItem; first: string; className?: string; onOpen: (pick: boolean) => void }) {
   const resolve = useResolveFriend()
   const [busy, setBusy] = useState('')
   const act = (action: 'match' | 'update' | 'dismiss' | 'keep' | 'delete', done: string) => {
@@ -286,7 +299,7 @@ function UpdateRow({ item, first, className, onAdd }: { item: FriendItem; first:
     )
   }
   const e = (item.theirs ?? item.mine)!
-  const head = item.type === 'new' ? `${first} added` : item.type === 'changed' ? `${first} changed this` : `${first} deleted this`
+  const head = item.type === 'new' ? `${first} added` : item.differs ? `${first} has it differently` : item.type === 'changed' ? `${first} changed this` : `${first} deleted this`
   return (
     <div className={cn('px-4 py-3.5', className)}>
       <div className="flex items-start gap-3">
@@ -322,9 +335,14 @@ function UpdateRow({ item, first, className, onAdd }: { item: FriendItem; first:
                 Yes, same
               </Button>
             ) : null}
-            <Button size="sm" variant={item.match ? 'secondary' : 'primary'} onClick={() => onAdd(item.theirs!)}>
+            <Button size="sm" variant={item.match ? 'secondary' : 'primary'} onClick={() => onOpen(false)}>
               {item.match ? 'No, add it' : 'Add'}
             </Button>
+            {!item.match && !!item.free && (
+              <Button size="sm" variant="secondary" onClick={() => onOpen(true)}>
+                I already have this
+              </Button>
+            )}
             <Button size="sm" variant="ghost" loading={busy === 'dismiss'} onClick={() => act('dismiss', 'Ignored')}>
               Not right
             </Button>
@@ -350,6 +368,54 @@ function UpdateRow({ item, first, className, onAdd }: { item: FriendItem; first:
             </Button>
           </>
         )}
+      </div>
+    </div>
+  )
+}
+
+/** Picking which of your entries a friend's entry is, likeliest first. */
+function PickMine({ entry, first, onDone }: { entry: LoanEntry; first: string; onDone: () => void }) {
+  const resolve = useResolveFriend()
+  const choices = useQuery({
+    queryKey: ['friends', 'choices', entry.id],
+    queryFn: () => api<{ entries: LoanEntry[] }>('GET', `/api/friends/${entry.id}/choices`).then((r) => r.entries),
+    staleTime: 0,
+  })
+  const pick = (m: LoanEntry) => {
+    haptic(8)
+    resolve.mutate(
+      { action: 'match', theirId: entry.id, mineId: m.id },
+      {
+        onSuccess: () => {
+          toast.success(m.amount === entry.amount && loanIn(m.kind) === loanIn(entry.kind) ? 'Linked with your entry' : 'Linked. Now pick which one is right.')
+          onDone()
+        },
+      },
+    )
+  }
+  if (choices.isError) return <p className="px-1 text-[14px] text-ink-2">Couldn't load your entries. Close this and try again.</p>
+  if (!choices.data) return <div className="h-40 animate-pulse rounded-2xl bg-surface-2" />
+  return (
+    <div className="space-y-3">
+      <p className="px-1 text-[14px] leading-relaxed text-ink-2">Tap your entry for the same payment. If the amounts differ, you're asked which is right.</p>
+      <div className="overflow-hidden rounded-2xl bg-surface-2">
+        {choices.data.map((m, i) => (
+          <button
+            key={m.id}
+            disabled={resolve.isPending}
+            onClick={() => pick(m)}
+            className={cn('press flex w-full items-center gap-3 px-4 py-3 text-left disabled:opacity-50', i > 0 && 'border-t border-line')}
+          >
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[15px] font-semibold tracking-tight">{loanPhrase(m.kind, first)}</p>
+              <p className="truncate text-[13px] text-ink-3">
+                {shortDate(m.occurredAt.slice(0, 10))}
+                {m.note && ` · ${m.note}`}
+              </p>
+            </div>
+            <Amount value={m.amount} tone={loanIn(m.kind) ? 'pos' : 'none'} className="text-[16px] font-semibold" />
+          </button>
+        ))}
       </div>
     </div>
   )

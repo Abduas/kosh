@@ -152,6 +152,11 @@ type friendItem struct {
 	Theirs   *loanEntry `json:"theirs,omitempty"` // as it would read in your Kosh
 	Mine     *loanEntry `json:"mine,omitempty"`
 	Match    *loanEntry `json:"match,omitempty"`
+	// Free is how many of your entries it could be instead of the guess.
+	Free int `json:"free,omitempty"`
+	// Differs marks a changed one that never was the same: you said it's
+	// one payment, but your copies don't agree.
+	Differs bool `json:"differs,omitempty"`
 
 	key string // what was said, for dismissing it and notifying once
 }
@@ -174,6 +179,7 @@ type friendState struct {
 	link   friendLink
 	mine   []loanEntry
 	theirs []loanEntry // as they are in their Kosh, not mirrored
+	free   []loanEntry // mine that aren't a copy of one of theirs
 	items  []friendItem
 }
 
@@ -225,10 +231,33 @@ func friendStates(ctx context.Context, db *sql.DB, uid, onlyPerson int64) ([]fri
 		if s.theirs, err = loanEntries(ctx, db, l.theirUser, l.theirPerson); err != nil {
 			return nil, err
 		}
+		s.free = freeEntries(s.mine, s.theirs)
 		s.items = compareLoans(l.personID, s.mine, s.theirs, dismissed)
+		for i := range s.items {
+			if s.items[i].Type == "new" {
+				s.items[i].Free = len(s.free)
+			}
+		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// freeEntries is which of mine aren't the copy of one of theirs.
+func freeEntries(mine, theirs []loanEntry) []loanEntry {
+	copyOf := make(map[int64]int64, len(theirs)) // theirs to the one of mine they point at
+	for _, t := range theirs {
+		if t.pairID != nil {
+			copyOf[t.ID] = *t.pairID
+		}
+	}
+	var out []loanEntry
+	for _, m := range mine {
+		if m.pairID == nil || copyOf[*m.pairID] != m.ID {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // compareLoans lists what's in theirs and not in mine. A change shows only
@@ -278,7 +307,7 @@ func compareLoans(pid int64, mine, theirs []loanEntry, dismissed map[int64]strin
 			key := "c:" + view.sig() + "/" + m.sig()
 			if dismissed[t.ID] != key {
 				copy := *m
-				items = append(items, friendItem{Type: "changed", PersonID: pid, Theirs: &view, Mine: &copy, key: key})
+				items = append(items, friendItem{Type: "changed", PersonID: pid, Theirs: &view, Mine: &copy, Differs: t.pairSig == "", key: key})
 			}
 			continue
 		}
@@ -365,6 +394,47 @@ func (a *api) listFriendUpdates(w http.ResponseWriter, r *http.Request, uid int6
 		items = append(items, s.items...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// friendChoices lists which of your entries their new entry {id} could be,
+// likeliest first: GET /api/friends/{id}/choices. Any that isn't already a
+// copy of one of theirs can be picked, whatever it says.
+func (a *api) friendChoices(w http.ResponseWriter, r *http.Request, uid int64) {
+	id, _ := pathID(r)
+	states, err := friendStates(r.Context(), a.db, uid, 0)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	out := []loanEntry{}
+	for _, s := range states {
+		for _, it := range s.items {
+			if it.Type == "new" && it.Theirs.ID == id {
+				out = append(out, s.free...)
+				sortByLikeness(out, *it.Theirs)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": out[:min(len(out), 50)]})
+}
+
+// sortByLikeness puts the entries most like e first: money the same way,
+// then the nearest amount, then the nearest day.
+func sortByLikeness(list []loanEntry, e loanEntry) {
+	otherWay := func(x loanEntry) bool {
+		return x.Kind != e.Kind && (moneyWay[x.Kind] == "" || moneyWay[x.Kind] != moneyWay[e.Kind])
+	}
+	off := func(x loanEntry) int64 { return max(x.Amount-e.Amount, e.Amount-x.Amount) }
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := list[i], list[j]
+		if otherWay(a) != otherWay(b) {
+			return otherWay(b)
+		}
+		if off(a) != off(b) {
+			return off(a) < off(b)
+		}
+		return daysApart(a.day(), e.day()) < daysApart(b.day(), e.day())
+	})
 }
 
 // resolveFriendUpdate acts on one update: POST /api/friends/resolve.
@@ -459,18 +529,9 @@ func (a *api) resolveFriendUpdate(w http.ResponseWriter, r *http.Request, uid in
 
 	case in.Action == "match" && item.Type == "new":
 		var m *loanEntry
-		for i := range st.mine {
-			if st.mine[i].ID == in.MineID {
-				m = &st.mine[i]
-			}
-		}
-		if m != nil && m.pairID != nil {
-			// Already a copy of another of theirs that still exists.
-			for _, t := range st.theirs {
-				if t.ID == *m.pairID && t.pairID != nil && *t.pairID == m.ID {
-					m = nil
-					break
-				}
+		for i := range st.free {
+			if st.free[i].ID == in.MineID {
+				m = &st.free[i]
 			}
 		}
 		if m == nil {
@@ -1062,7 +1123,11 @@ func notifyFriendUpdates(ctx context.Context, db *sql.DB, uid, onlyPerson int64)
 					body += " · " + first.Theirs.Note
 				}
 			case "changed":
-				body = "Changed an entry: " + loanPhrase[first.Theirs.Kind] + " " + inr(first.Theirs.Amount)
+				body = "Changed an entry: "
+				if first.Differs {
+					body = "Has an entry differently: "
+				}
+				body += loanPhrase[first.Theirs.Kind] + " " + inr(first.Theirs.Amount)
 			case "removed":
 				body = "Removed an entry: " + loanPhrase[first.Mine.Kind] + " " + inr(first.Mine.Amount)
 			}
