@@ -920,6 +920,13 @@ var migrations = []string{
 	ALTER TABLE work_bills ADD COLUMN invoiced_on TEXT;
 	CREATE UNIQUE INDEX work_bills_invoice ON work_bills(user_id, invoice_no) WHERE invoice_no IS NOT NULL;
 	ALTER TABLE work_clients ADD COLUMN address TEXT NOT NULL DEFAULT '';`,
+
+	// One payment from several accounts (transactions.go): ₹800 in cash and
+	// ₹200 from the bank for one ₹1,000 bill. Each account's part is an
+	// ordinary expense row, so balances, budgets and statements need nothing
+	// new; split_id, the first row's id, holds the parts together.
+	`ALTER TABLE transactions ADD COLUMN split_id INTEGER;
+	CREATE INDEX transactions_split ON transactions(split_id) WHERE split_id IS NOT NULL;`,
 }
 
 func migrate(db *sql.DB) error {

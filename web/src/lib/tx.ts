@@ -1,4 +1,5 @@
 import type { Transaction, TxKind } from './api'
+import { money } from './format'
 import type { Data } from './queries'
 
 export const kindMeta: Record<TxKind, { label: string; verb: string; sign: 1 | -1 | 0 }> = {
@@ -29,8 +30,46 @@ export function personEffect(t: Transaction): number {
   return t.kind === 'lend' || t.kind === 'repay' ? t.amount : -t.amount
 }
 
-export function describeTx(t: Transaction, d: Data): { title: string; subtitle: string } {
-  const account = d.accountsById.get(t.accountId)?.name ?? 'Account'
+/**
+ * A payment from several accounts as one: its first part, with the whole
+ * amount. Each account's part is a row of its own.
+ */
+export function wholeTx(t: Transaction): Transaction {
+  if (!t.parts || t.parts.length < 2 || !t.splitId) return t
+  return { ...t, id: t.splitId, accountId: t.parts[0].accountId, amount: t.parts.reduce((s, p) => s + p.amount, 0) }
+}
+
+/** A list with each payment from several accounts once, where its first part shows up. */
+export function joinParts(items: Transaction[]): Transaction[] {
+  const seen = new Set<number>()
+  const out: Transaction[] = []
+  for (const t of items) {
+    if (!t.splitId) {
+      out.push(t)
+      continue
+    }
+    if (seen.has(t.splitId)) continue
+    seen.add(t.splitId)
+    // The first part carries the vehicle, if there is one.
+    out.push(wholeTx(items.find((x) => x.id === t.splitId) ?? t))
+  }
+  return out
+}
+
+/**
+ * Where the money came from: "Cash", or "Cash + HDFC" for a payment from
+ * several accounts. Seen from one of them, its part: "Cash · ₹800 of ₹1,000".
+ */
+function accountsText(t: Transaction, d: Data, from?: number): string {
+  const name = (id: number) => d.accountsById.get(id)?.name ?? 'Account'
+  if (!t.parts || t.parts.length < 2) return name(t.accountId)
+  const total = t.parts.reduce((s, p) => s + p.amount, 0)
+  if (from) return `${name(t.accountId)} · ${money(t.amount)} of ${money(total)}`
+  return t.parts.map((p) => name(p.accountId)).join(' + ')
+}
+
+export function describeTx(t: Transaction, d: Data, from?: number): { title: string; subtitle: string } {
+  const account = accountsText(t, d, from)
   const person = t.personId ? (d.peopleById.get(t.personId)?.name ?? 'Someone') : ''
   const category = t.categoryId ? d.categoriesById.get(t.categoryId) : undefined
   switch (t.kind) {

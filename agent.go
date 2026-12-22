@@ -381,10 +381,15 @@ type txView struct {
 	Note     string  `json:"note,omitempty"`
 	Vehicle  string  `json:"vehicle,omitempty"`
 	AddedBy  string  `json:"addedBy,omitempty"`
+	// Set when several accounts paid: amount is this account's part of it.
+	PartOf float64 `json:"partOfPayment,omitempty"`
 }
 
 func (l *lookup) view(t transaction) txView {
 	v := txView{ID: t.ID, Date: t.OccurredAt, Type: t.Kind, Amount: rupees(t.Amount), Note: t.Note}
+	if len(t.Parts) > 1 {
+		v.PartOf = rupees(t.splitTotal())
+	}
 	for _, x := range l.accounts {
 		if x.ID == t.AccountID {
 			v.Account = x.Name

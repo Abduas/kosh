@@ -475,14 +475,34 @@ func (a *api) pay(ctx context.Context, tx *sql.Tx, uid int64, existing *int64, p
 	}
 	if existing != nil {
 		// Keep the time of day unless the date moved.
-		var at string
-		if err := tx.QueryRowContext(ctx, `SELECT occurred_at FROM transactions WHERE id = ? AND user_id = ?`, *existing, uid).Scan(&at); err != nil {
+		t, err := scanTx(tx.QueryRowContext(ctx, `SELECT `+txColumns+` FROM transactions t WHERE t.id = ? AND t.user_id = ?`, *existing, uid))
+		if err != nil {
 			return 0, err
 		}
+		at := t.OccurredAt
 		if !strings.HasPrefix(at, p.date) {
 			at = p.date + "T12:00"
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE transactions SET amount = ?, account_id = ?, occurred_at = ?, note = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+		if len(t.Parts) > 1 && p.accountID == t.AccountID {
+			// Paid from several accounts, and still is. How much each paid
+			// is only asked in Money, so the amount can't change here.
+			if p.amount != t.splitTotal() {
+				return 0, errValidation("This was paid from more than one account. Change the amount in Money, on the payment itself.")
+			}
+			t.OccurredAt, t.Note = at, note
+			if _, err := tx.ExecContext(ctx, `UPDATE transactions SET occurred_at = ?, note = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+				WHERE id = ? AND user_id = ?`, at, note, t.ID, uid); err != nil {
+				return 0, err
+			}
+			return t.ID, writeSplit(ctx, tx, uid, t.ID, t, t.Parts)
+		}
+		if t.SplitID != nil {
+			// Another account was picked: it paid all of it.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM transactions WHERE split_id = ? AND id != ? AND user_id = ?`, *t.SplitID, t.ID, uid); err != nil {
+				return 0, err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE transactions SET amount = ?, account_id = ?, split_id = NULL, occurred_at = ?, note = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
 			WHERE id = ? AND user_id = ?`, p.amount, p.accountID, at, note, *existing, uid)
 		return *existing, err
 	}
@@ -635,7 +655,7 @@ func (a *api) saveLog(ctx context.Context, uid int64, l vehicleLog, accountID op
 			paid = &id
 		} else if l.TransactionID != nil {
 			// No longer paid from an account: the expense goes.
-			if _, err := tx.ExecContext(ctx, `DELETE FROM transactions WHERE id = ? AND user_id = ?`, *l.TransactionID, uid); err != nil {
+			if err := deletePayment(ctx, tx, uid, *l.TransactionID); err != nil {
 				return 0, err
 			}
 		}
@@ -749,7 +769,7 @@ func (a *api) deleteVehicleLog(w http.ResponseWriter, r *http.Request, uid int64
 		return
 	}
 	if paid != nil {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM transactions WHERE id = ? AND user_id = ?`, *paid, uid); err != nil {
+		if err := deletePayment(ctx, tx, uid, *paid); err != nil {
 			serverError(w, err)
 			return
 		}
@@ -969,6 +989,7 @@ func (a *api) saveDoc(ctx context.Context, uid int64, d vehicleDoc, accountID op
 		if t, err = scanTx(tx.QueryRowContext(ctx, `SELECT `+txColumns+` FROM transactions t WHERE t.id = ?`, id)); err != nil {
 			return 0, err
 		}
+		t.Amount = t.splitTotal()
 		// The premium counts as the vehicle's spending too.
 		var link *vehicleLink
 		if d.VehicleID != nil {

@@ -193,7 +193,7 @@ func init() {
 			name:    "kosh_api",
 			section: sectionAny,
 			description: "Anything else the Kosh app can do, through its own API. Amounts here are in paise (₹1 = 100) and things are named by id. " +
-				"Reads (GET) work on any connection; changes need permission to add. Routes: " + strings.Join(koshAPIRoutes(), "; ") + ".",
+				"Reads (GET) work on any connection; changes need permission to add. An expense paid from several accounts takes parts, [{accountId, amount}], adding up to amount. Routes: " + strings.Join(koshAPIRoutes(), "; ") + ".",
 			mayWrite: true,
 			params: []toolParam{
 				{name: "method", kind: "string", about: "HTTP method", required: true, enum: []string{"GET", "POST", "PATCH", "PUT", "DELETE"}},
@@ -323,6 +323,10 @@ func toolUpdateTransaction(ctx context.Context, a *api, c agentCaller, args map[
 	kind := t.Kind
 	if k := argString(args, "type"); k != "" {
 		kind = k
+	}
+	if len(t.Parts) > 1 {
+		// Paid from several accounts: it's edited as a whole.
+		t.Amount, t.AccountID = t.splitTotal(), t.Parts[0].AccountID
 	}
 	body := map[string]any{"kind": kind, "amount": t.Amount, "accountId": t.AccountID, "note": t.Note, "occurredAt": t.OccurredAt,
 		"toAccountId": t.ToAccountID, "categoryId": t.CategoryID, "personId": t.PersonID}

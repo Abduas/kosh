@@ -174,7 +174,13 @@ export type Transaction = {
   updatedAt: string
   /** The vehicle an expense was for. */
   vehicle: VehicleLink | null
+  /** Paid from several accounts: the first part's id. Each part is a row of its own. */
+  splitId: number | null
+  /** Every account's part, first one first, when paid from several accounts. */
+  parts: TxPart[] | null
 }
+
+export type TxPart = { id?: number; accountId: number; amount: number }
 
 export type TxInput = Pick<Transaction, 'kind' | 'amount' | 'accountId' | 'toAccountId' | 'categoryId' | 'personId' | 'note' | 'occurredAt'> & {
   source?: 'manual' | 'upi-scan' | 'sms'
@@ -183,6 +189,8 @@ export type TxInput = Pick<Transaction, 'kind' | 'amount' | 'accountId' | 'toAcc
   captureId?: number
   /** Left out, an edit keeps the vehicle; null means not for a vehicle. */
   vehicle?: VehicleLink | null
+  /** Paid from several accounts, adding up to amount. Left out, an edit keeps how it was paid; [] makes it one account again. */
+  parts?: TxPart[]
 }
 
 // ---- Vehicles ----

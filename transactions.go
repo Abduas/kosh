@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -35,20 +36,54 @@ type transaction struct {
 	UpdatedAt   string `json:"updatedAt"`
 	// The vehicle an expense was for (see vehicleLink), or null.
 	Vehicle json.RawMessage `json:"vehicle"`
+	// Paid from several accounts: the first part's id, and every part,
+	// first one first. Each part is a row of its own.
+	SplitID *int64   `json:"splitId"`
+	Parts   []txPart `json:"parts"`
 }
+
+// txPart is what one account paid of a payment split between accounts.
+type txPart struct {
+	ID        int64 `json:"id,omitempty"`
+	AccountID int64 `json:"accountId"`
+	Amount    int64 `json:"amount"`
+}
+
+const maxParts = 6
 
 var personKinds = map[string]bool{"lend": true, "borrow": true, "collect": true, "repay": true}
 
-const txColumns = `t.id, t.kind, t.amount, t.account_id, t.to_account_id, t.category_id, t.person_id, t.note, t.occurred_at, t.source, t.ref, t.payee, t.created_at, t.updated_at, ` + txVehicleColumn
+const txColumns = `t.id, t.kind, t.amount, t.account_id, t.to_account_id, t.category_id, t.person_id, t.note, t.occurred_at, t.source, t.ref, t.payee, t.created_at, t.updated_at, ` +
+	txVehicleColumn + `, t.split_id, ` + txPartsColumn
+
+const txPartsColumn = `CASE WHEN t.split_id IS NULL THEN NULL ELSE (SELECT json_group_array(json_object('id', s.id, 'accountId', s.account_id, 'amount', s.amount))
+	FROM (SELECT id, account_id, amount FROM transactions WHERE split_id = t.split_id AND user_id = t.user_id ORDER BY id) s) END`
 
 func scanTx(s interface{ Scan(...any) error }) (transaction, error) {
 	var t transaction
-	var v sql.NullString
-	err := s.Scan(&t.ID, &t.Kind, &t.Amount, &t.AccountID, &t.ToAccountID, &t.CategoryID, &t.PersonID, &t.Note, &t.OccurredAt, &t.Source, &t.Ref, &t.Payee, &t.CreatedAt, &t.UpdatedAt, &v)
+	var v, parts sql.NullString
+	err := s.Scan(&t.ID, &t.Kind, &t.Amount, &t.AccountID, &t.ToAccountID, &t.CategoryID, &t.PersonID, &t.Note, &t.OccurredAt, &t.Source, &t.Ref, &t.Payee, &t.CreatedAt, &t.UpdatedAt, &v,
+		&t.SplitID, &parts)
 	if v.Valid {
 		t.Vehicle = json.RawMessage(v.String)
 	}
+	if err == nil && parts.Valid {
+		err = json.Unmarshal([]byte(parts.String), &t.Parts)
+	}
 	return t, err
+}
+
+// splitTotal is what the whole payment came to: the parts added up, or the
+// amount when it isn't split.
+func (t transaction) splitTotal() int64 {
+	if len(t.Parts) == 0 {
+		return t.Amount
+	}
+	var sum int64
+	for _, p := range t.Parts {
+		sum += p.Amount
+	}
+	return sum
 }
 
 type txInput struct {
@@ -66,6 +101,137 @@ type txInput struct {
 	CaptureID *int64 `json:"captureId"`
 	// The vehicle an expense was for. Left out, it stays as it was.
 	Vehicle optVehicle `json:"vehicle"`
+	// Paid from several accounts: each account and what it paid, adding up
+	// to amount. Left out, an edit keeps how it was paid; an empty list (or
+	// one part) makes it a payment from one account again.
+	Parts *[]txPart `json:"parts"`
+}
+
+// splitParts reads the input's parts into t: with two or more it returns
+// them, the first account becoming t's; with one, t is paid from just that
+// account. Ownership is checked by checkParts once t is valid.
+func (in txInput) splitParts(t *transaction) ([]txPart, error) {
+	if in.Parts == nil {
+		return nil, nil
+	}
+	parts := *in.Parts
+	switch {
+	case len(parts) == 0:
+		return nil, nil
+	case len(parts) == 1:
+		t.AccountID = parts[0].AccountID
+		if in.Amount == nil {
+			t.Amount = parts[0].Amount
+		} else if parts[0].Amount != t.Amount {
+			return nil, errValidation("The amount and what the account paid don't match")
+		}
+		return nil, nil
+	case len(parts) > maxParts:
+		return nil, errValidation(fmt.Sprintf("Pay from %d accounts at most", maxParts))
+	}
+	if t.Kind != "expense" {
+		return nil, errValidation("Only an expense can be paid from more than one account")
+	}
+	seen := map[int64]bool{}
+	var sum int64
+	out := make([]txPart, len(parts))
+	for i, p := range parts {
+		if p.Amount <= 0 || p.Amount > maxAmount {
+			return nil, errValidation("Enter what each account paid")
+		}
+		if seen[p.AccountID] {
+			return nil, errValidation("Each account once, please")
+		}
+		seen[p.AccountID] = true
+		sum += p.Amount
+		out[i] = txPart{AccountID: p.AccountID, Amount: p.Amount}
+	}
+	if in.Amount == nil {
+		t.Amount = sum
+	} else if sum != t.Amount {
+		return nil, errValidation(fmt.Sprintf("The accounts add up to %s, not %s", moneyText(sum), moneyText(t.Amount)))
+	}
+	t.AccountID = out[0].AccountID
+	return out, nil
+}
+
+// checkParts makes sure every account paying a part is uid's.
+func (a *api) checkParts(ctx context.Context, uid int64, parts []txPart) error {
+	for _, p := range parts {
+		if ok, err := a.owned(ctx, "accounts", p.AccountID, uid); err != nil {
+			return err
+		} else if !ok {
+			return errValidation("Pick an account")
+		}
+	}
+	return nil
+}
+
+// writeSplit saves t as one row per part, the first being row headID, which
+// already exists. An account that already paid a part keeps its row, so a
+// bank message matched to it stays matched; accounts no longer paying go.
+func writeSplit(ctx context.Context, tx *sql.Tx, uid, headID int64, t transaction, parts []txPart) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, account_id FROM transactions WHERE split_id = ? AND id != ? AND user_id = ?`, headID, headID, uid)
+	if err != nil {
+		return err
+	}
+	had := map[int64]int64{} // account to its row
+	for rows.Next() {
+		var id, acct int64
+		if err := rows.Scan(&id, &acct); err != nil {
+			rows.Close()
+			return err
+		}
+		had[acct] = id
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE transactions SET account_id = ?, amount = ?, split_id = ? WHERE id = ? AND user_id = ?`,
+		parts[0].AccountID, parts[0].Amount, headID, headID, uid); err != nil {
+		return err
+	}
+	keep := []any{headID, headID, uid}
+	for _, p := range parts[1:] {
+		id, ok := had[p.AccountID]
+		if ok {
+			_, err = tx.ExecContext(ctx, `UPDATE transactions SET kind = ?, amount = ?, category_id = ?, note = ?, occurred_at = ?, source = ?, payee = ?,
+				updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND user_id = ?`,
+				t.Kind, p.Amount, t.CategoryID, t.Note, t.OccurredAt, t.Source, t.Payee, id, uid)
+		} else {
+			row := t
+			row.AccountID, row.Amount, row.SplitID, row.Ref = p.AccountID, p.Amount, &headID, "" // the bank's reference is the first part's
+			var res sql.Result
+			if res, err = insertTx(ctx, tx, uid, row); err == nil {
+				id, err = res.LastInsertId()
+			}
+		}
+		if err != nil {
+			return err
+		}
+		keep = append(keep, id)
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM transactions WHERE split_id = ? AND id != ? AND user_id = ?
+		AND id NOT IN (0`+strings.Repeat(", ?", len(parts)-1)+`)`, keep...)
+	return err
+}
+
+// deletePayment deletes transaction id and, when it was paid from several
+// accounts, every account's part.
+func deletePayment(ctx context.Context, tx *sql.Tx, uid, id int64) error {
+	var split *int64
+	err := tx.QueryRowContext(ctx, `SELECT split_id FROM transactions WHERE id = ? AND user_id = ?`, id, uid).Scan(&split)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if split != nil {
+		id = *split
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM transactions WHERE (id = ? OR split_id = ?) AND user_id = ?`, id, id, uid)
+	return err
 }
 
 // sources a client may set. "upi-scan" is a payment started from Kosh's QR
@@ -230,11 +396,20 @@ func (a *api) createTransaction(w http.ResponseWriter, r *http.Request, uid int6
 	}
 	var t transaction
 	in.apply(&t)
-	if err := a.validateTx(r.Context(), uid, &t); err != nil {
-		respondErr(w, err)
-		return
+	parts, err := in.splitParts(&t)
+	if err == nil && parts != nil && in.CaptureID != nil {
+		err = errValidation("A bank message records one account's payment")
 	}
-	if err := a.validateVehicleLink(r.Context(), uid, &t, in.Vehicle.V); err != nil {
+	if err == nil {
+		err = a.validateTx(r.Context(), uid, &t)
+	}
+	if err == nil {
+		err = a.checkParts(r.Context(), uid, parts)
+	}
+	if err == nil {
+		err = a.validateVehicleLink(r.Context(), uid, &t, in.Vehicle.V)
+	}
+	if err != nil {
 		respondErr(w, err)
 		return
 	}
@@ -256,6 +431,12 @@ func (a *api) createTransaction(w http.ResponseWriter, r *http.Request, uid int6
 		return
 	}
 	id, _ := res.LastInsertId()
+	if parts != nil {
+		if err := writeSplit(r.Context(), tx, uid, id, t, parts); err != nil {
+			serverError(w, err)
+			return
+		}
+	}
 	if in.Vehicle.V != nil {
 		if err := linkTxVehicle(r.Context(), tx, uid, id, t, in.Vehicle.V); err != nil {
 			serverError(w, err)
@@ -285,9 +466,9 @@ type execer interface {
 }
 
 func insertTx(ctx context.Context, db execer, uid int64, t transaction) (sql.Result, error) {
-	return db.ExecContext(ctx, `INSERT INTO transactions (user_id, kind, amount, account_id, to_account_id, category_id, person_id, note, occurred_at, source, ref, payee)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		uid, t.Kind, t.Amount, t.AccountID, t.ToAccountID, t.CategoryID, t.PersonID, t.Note, t.OccurredAt, t.Source, t.Ref, t.Payee)
+	return db.ExecContext(ctx, `INSERT INTO transactions (user_id, kind, amount, account_id, to_account_id, category_id, person_id, note, occurred_at, source, ref, payee, split_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		uid, t.Kind, t.Amount, t.AccountID, t.ToAccountID, t.CategoryID, t.PersonID, t.Note, t.OccurredAt, t.Source, t.Ref, t.Payee, t.SplitID)
 }
 
 // createTransactions saves several transactions at once, all or none. A split
@@ -307,6 +488,10 @@ func (a *api) createTransactions(w http.ResponseWriter, r *http.Request, uid int
 	for i, item := range in.Items {
 		if err := item.checkSource(); err != nil {
 			respondErr(w, err)
+			return
+		}
+		if item.Parts != nil && len(*item.Parts) > 1 {
+			respondErr(w, errValidation("Save a payment from several accounts on its own"))
 			return
 		}
 		item.apply(&list[i])
@@ -373,12 +558,46 @@ func (a *api) updateTransaction(w http.ResponseWriter, r *http.Request, uid int6
 		respondErr(w, err)
 		return
 	}
-	in.apply(&t)
-	if err := a.validateTx(r.Context(), uid, &t); err != nil {
-		respondErr(w, err)
-		return
+	// A payment from several accounts is edited as a whole, through its
+	// first part, with the amount it came to.
+	if t.SplitID != nil && *t.SplitID != id {
+		head, err := a.getTx(r.Context(), uid, *t.SplitID)
+		if err != nil {
+			respondErr(w, err)
+			return
+		}
+		t, id = head, head.ID
 	}
-	if err := a.validateVehicleLink(r.Context(), uid, &t, in.Vehicle.V); err != nil {
+	before := t
+	before.Amount = t.splitTotal()
+	t.Amount = before.Amount
+	in.apply(&t)
+	parts, err := in.splitParts(&t)
+	if err == nil && in.Parts == nil && len(before.Parts) > 1 {
+		// Left out, the parts stay, so the accounts and amount can't change.
+		if t.Kind != before.Kind || t.Amount != before.Amount || t.AccountID != before.AccountID {
+			err = errValidation("This was paid from more than one account: send parts to change the accounts or the amount")
+		}
+		parts = before.Parts
+	}
+	if err == nil && parts != nil {
+		// A loan let go is an expense too, but no account paid it.
+		var letGo bool
+		err = a.db.QueryRowContext(r.Context(), `SELECT lost_from_person_id IS NOT NULL FROM transactions WHERE id = ? AND user_id = ?`, id, uid).Scan(&letGo)
+		if err == nil && letGo {
+			err = errValidation("A loan you let go can't be split between accounts")
+		}
+	}
+	if err == nil {
+		err = a.validateTx(r.Context(), uid, &t)
+	}
+	if err == nil {
+		err = a.checkParts(r.Context(), uid, parts)
+	}
+	if err == nil {
+		err = a.validateVehicleLink(r.Context(), uid, &t, in.Vehicle.V)
+	}
+	if err != nil {
 		respondErr(w, err)
 		return
 	}
@@ -389,9 +608,19 @@ func (a *api) updateTransaction(w http.ResponseWriter, r *http.Request, uid int6
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(r.Context(), `UPDATE transactions SET kind = ?, amount = ?, account_id = ?, to_account_id = ?, category_id = ?,
-		person_id = ?, note = ?, occurred_at = ?, source = ?, payee = ?,
+		person_id = ?, note = ?, occurred_at = ?, source = ?, payee = ?, split_id = NULL,
 		lost_from_person_id = CASE WHEN kind = ? THEN lost_from_person_id END, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND user_id = ?`,
 		t.Kind, t.Amount, t.AccountID, t.ToAccountID, t.CategoryID, t.PersonID, t.Note, t.OccurredAt, t.Source, t.Payee, t.Kind, id, uid); err != nil {
+		serverError(w, err)
+		return
+	}
+	if parts != nil {
+		err = writeSplit(r.Context(), tx, uid, id, t, parts)
+	} else if before.SplitID != nil {
+		// Paid from one account now: the other parts go.
+		_, err = tx.ExecContext(r.Context(), `DELETE FROM transactions WHERE split_id = ? AND id != ? AND user_id = ?`, id, id, uid)
+	}
+	if err != nil {
 		serverError(w, err)
 		return
 	}
@@ -422,13 +651,37 @@ func (a *api) deleteTransaction(w http.ResponseWriter, r *http.Request, uid int6
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	// A fuel fill or service paid with it goes too; a document only loses
-	// its link (the paper is still valid).
-	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM vehicle_logs WHERE transaction_id = ? AND user_id = ?`, id, uid); err != nil {
+	// A payment from several accounts goes as a whole, every account's part.
+	var split *int64
+	err := a.db.QueryRowContext(r.Context(), `SELECT split_id FROM transactions WHERE id = ? AND user_id = ?`, id, uid).Scan(&split)
+	if errors.Is(err, sql.ErrNoRows) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	} else if err != nil {
 		serverError(w, err)
 		return
 	}
-	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM transactions WHERE id = ? AND user_id = ?`, id, uid); err != nil {
+	rows := `id = ?`
+	if split != nil {
+		rows, id = `split_id = ?`, *split
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	// A fuel fill or service paid with it goes too; a document only loses
+	// its link (the paper is still valid).
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM vehicle_logs WHERE user_id = ? AND transaction_id IN (SELECT id FROM transactions WHERE `+rows+` AND user_id = ?)`, uid, id, uid); err != nil {
+		serverError(w, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM transactions WHERE `+rows+` AND user_id = ?`, id, uid); err != nil {
+		serverError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		serverError(w, err)
 		return
 	}
@@ -485,8 +738,10 @@ func (a *api) listTransactions(w http.ResponseWriter, r *http.Request, uid int64
 		cond := `(t.note LIKE ? ESCAPE '\' OR c.name LIKE ? ESCAPE '\' OR p.name LIKE ? ESCAPE '\' OR a1.name LIKE ? ESCAPE '\' OR a2.name LIKE ? ESCAPE '\' OR t.payee LIKE ? ESCAPE '\'`
 		args = append(args, like, like, like, like, like, like)
 		if f, err := strconv.ParseFloat(strings.ReplaceAll(text, ",", ""), 64); err == nil && f > 0 {
-			cond += " OR t.amount = ?"
-			args = append(args, int64(math.Round(f*100)))
+			// A payment from several accounts is found by its total too.
+			cond += " OR t.amount = ? OR (t.split_id IS NOT NULL AND (SELECT SUM(s.amount) FROM transactions s WHERE s.split_id = t.split_id AND s.user_id = t.user_id) = ?)"
+			v := int64(math.Round(f * 100))
+			args = append(args, v, v)
 		}
 		where = append(where, cond+")")
 	}

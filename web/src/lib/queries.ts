@@ -183,6 +183,7 @@ export function txInput(t: Transaction): TxInput {
     source: t.source === 'upi-scan' || t.source === 'sms' ? t.source : 'manual',
     payee: t.payee,
     vehicle: t.vehicle,
+    ...(t.parts && t.parts.length > 1 ? { parts: t.parts.map((p) => ({ accountId: p.accountId, amount: p.amount })) } : {}),
   }
 }
 

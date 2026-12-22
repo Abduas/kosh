@@ -6,7 +6,7 @@ import { dayLabel, timeLabel } from '../lib/format'
 import { haptic } from '../lib/look'
 import { useData, useDeleteTx, useGarage, type Data } from '../lib/queries'
 import { editTransaction } from '../lib/store'
-import { describeTx, isPersonKind, txSign } from '../lib/tx'
+import { describeTx, isPersonKind, joinParts, txSign, wholeTx } from '../lib/tx'
 import { Amount } from './Money'
 import { Avatar, Glyph, cn } from './ui'
 
@@ -60,15 +60,19 @@ let closeOpenRow: (() => void) | null = null
  * sideways flick happens by accident while scrolling or switching pages, so
  * deleting always takes a tap on the revealed button (and the toast has Undo).
  */
-export function TxRow({ t, accountId, showDate }: { t: Transaction; accountId?: number; showDate?: boolean }) {
+export function TxRow({ t: item, accountId, showDate }: { t: Transaction; accountId?: number; showDate?: boolean }) {
   const d = useData()
+  // Paid from several accounts: in one account's list it's that account's
+  // part; anywhere else, and to edit or delete, the whole payment.
+  const whole = wholeTx(item)
+  const t = accountId ? item : whole
   const del = useDeleteTx()
   const x = useMotionValue(0)
   const [open, setOpen] = useState(false)
   const row = useRef<HTMLDivElement>(null)
   const dragged = useRef(false) // a swipe must not also count as a tap
   const reveal = useTransform(x, [OPEN_X, -20, 0], [1, 0.4, 0])
-  const described = describeTx(t, d)
+  const described = describeTx(t, d, accountId)
   const title = described.title
   // An expense for a vehicle says which one.
   const vehicle = useGarage(!!t.vehicle).data?.vehicles.find((v) => v.id === t.vehicle?.vehicleId)
@@ -116,7 +120,7 @@ export function TxRow({ t, accountId, showDate }: { t: Transaction; accountId?: 
         onClick={() => {
           if (!open || del.isPending) return
           haptic(12)
-          del.mutate(t)
+          del.mutate(whole)
         }}
         className={cn(
           'absolute inset-y-0 right-0 flex w-[88px] flex-col items-center justify-center gap-0.5 rounded-2xl bg-neg text-[12px] font-semibold text-white',
@@ -141,7 +145,7 @@ export function TxRow({ t, accountId, showDate }: { t: Transaction; accountId?: 
         onTap={() => {
           if (dragged.current) return
           if (open) close()
-          else editTransaction(t)
+          else editTransaction(whole)
         }}
         className="relative flex cursor-pointer items-center gap-3.5 bg-bg px-1 py-2.5 transition-colors hover:bg-surface/60"
       >
@@ -179,7 +183,7 @@ export function TxList({
 }) {
   const groups = useMemo(() => {
     const out: { day: string; items: Transaction[]; net: number }[] = []
-    for (const t of items) {
+    for (const t of accountId ? items : joinParts(items)) {
       const day = t.occurredAt.slice(0, 10)
       let g = out[out.length - 1]
       if (!g || g.day !== day) {
@@ -191,7 +195,7 @@ export function TxList({
       if (t.kind === 'income') g.net += t.amount
     }
     return out
-  }, [items])
+  }, [items, accountId])
 
   const sentinel = useRef<HTMLDivElement>(null)
   useEffect(() => {

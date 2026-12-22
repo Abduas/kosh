@@ -150,7 +150,11 @@ func (a *api) classifyRows(ctx context.Context, uid int64, rows []importRow, ref
 		used bool
 	}
 	others := map[string][]*existing{} // kind|amount
-	q, err := a.db.QueryContext(ctx, `SELECT kind, amount, occurred_at, source, ref FROM transactions WHERE user_id = ? AND occurred_at BETWEEN ? AND ?`, uid, lo, hi)
+	// A payment from several accounts is known by each part and by its total:
+	// another app has it as one entry.
+	q, err := a.db.QueryContext(ctx, `SELECT kind, amount, occurred_at, source, ref FROM transactions WHERE user_id = ?1 AND occurred_at BETWEEN ?2 AND ?3
+		UNION ALL SELECT kind, SUM(amount), MIN(occurred_at), 'split', '' FROM transactions
+		WHERE user_id = ?1 AND split_id IS NOT NULL AND occurred_at BETWEEN ?2 AND ?3 GROUP BY split_id, kind`, uid, lo, hi)
 	if err != nil {
 		return nil, err
 	}

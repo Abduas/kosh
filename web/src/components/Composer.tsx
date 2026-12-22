@@ -173,6 +173,11 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
   // Splitting a bill: your share is the expense, each friend's share a loan to them.
   const [splitWith, setSplitWith] = useState<number[]>([])
   const [includeMe, setIncludeMe] = useState(true)
+  // Paid from several accounts: what each paid, in rupees as typed. The
+  // last one pays the rest, so it's never typed.
+  const [parts, setParts] = useState<{ accountId: number; amount: string }[] | null>(() =>
+    editing?.parts && editing.parts.length > 1 ? editing.parts.map((p) => ({ accountId: p.accountId, amount: String(p.amount / 100) })) : null,
+  )
 
   // The vehicle an expense was for: fuel, a service, parking…
   const vehiclesOn = hasVehicles(d.user.prefs)
@@ -192,7 +197,14 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
   const total = Math.round((result ?? 0) * 100)
   // A captured message is saved as one transaction, linked to it.
   const canSplit = mode === 'expense' && !editing && !preset.captureId
-  const splitting = canSplit && splitWith.length > 0
+  const splitting = canSplit && splitWith.length > 0 && !parts
+  // A scanned QR or a bank message is one account's payment.
+  const canPayFromMany = mode === 'expense' && !upi && !preset.captureId && !splitting && pickable.length > 1
+  const partAmounts = (() => {
+    if (!parts) return null
+    const typed = parts.slice(0, -1).map((p) => Math.round((Number(p.amount) || 0) * 100))
+    return [...typed, total - typed.reduce((s, a) => s + a, 0)]
+  })()
   const shares = splitting ? splitEqually(total, splitWith.length + (includeMe ? 1 : 0)) : [total]
   const myShare = splitting ? (includeMe ? shares[0] : 0) : total
 
@@ -240,6 +252,11 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
   // A category from the other kind doesn't carry over when switching modes.
   useEffect(() => {
     if (categoryId && d.categoriesById.get(categoryId)?.kind !== mode) setCategoryId(null)
+    // Only an expense is paid from several accounts.
+    if (mode !== 'expense' && parts) {
+      setAccountId(parts[0].accountId)
+      setParts(null)
+    }
   }, [mode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const press = useCallback(
@@ -276,6 +293,17 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
     const amount = Math.round((result ?? 0) * 100)
     if (amount <= 0) return fail('amount', 'Enter an amount'), null
     if (!accountId) return fail('account', 'Add an account first'), null
+    if (parts && partAmounts) {
+      const rest = partAmounts[partAmounts.length - 1]
+      if (partAmounts.slice(0, -1).some((a) => a <= 0)) {
+        setPanel('account')
+        return fail('account', 'Enter what each account paid'), null
+      }
+      if (rest <= 0) {
+        setPanel('account')
+        return fail('account', `The accounts already add up to ${money(total - rest)}: lower one`), null
+      }
+    }
     if (mode === 'transfer' && (!toAccountId || toAccountId === accountId)) return fail('toAccount', 'Pick a different account to move money to'), null
     if (mode === 'people' && !personId) {
       setPanel('person')
@@ -296,7 +324,8 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
     return {
       kind,
       amount,
-      accountId,
+      accountId: parts ? parts[0].accountId : accountId,
+      ...(parts && partAmounts ? { parts: parts.map((p, i) => ({ accountId: p.accountId, amount: partAmounts[i] })) } : editing?.parts ? { parts: [] } : {}),
       ...(vehicle !== undefined ? { vehicle } : {}),
       toAccountId: mode === 'transfer' ? toAccountId : null,
       categoryId: mode === 'expense' || mode === 'income' ? categoryId : null,
@@ -348,6 +377,41 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
     if (id === toAccountId) setToAccountId(null)
     setPanel('keypad')
     setOfferDefault(!!upi && id !== d.user.prefs.upiAccountId)
+  }
+  // What an account holds to pay with: when editing an expense, with what
+  // it already paid of it given back.
+  const balanceOf = (id: number) => {
+    let b = d.accountsById.get(id)?.balance ?? 0
+    if (editing?.kind === 'expense') b += editing.parts ? (editing.parts.find((p) => p.accountId === id)?.amount ?? 0) : editing.accountId === id ? editing.amount : 0
+    return b
+  }
+
+  // Paying from several accounts starts from this one. When it can't cover
+  // the amount, it pays what it holds and another account the rest.
+  const startParts = () => {
+    const first = d.accountsById.get(accountId)
+    const other = pickable.find((a) => a.id !== accountId)
+    if (!other) return
+    haptic(8)
+    const held = balanceOf(accountId)
+    const short = first && held > 0 && held < total
+    setParts([
+      { accountId, amount: short ? String(held / 100) : '' },
+      { accountId: other.id, amount: '' },
+    ])
+    setOfferDefault(false)
+  }
+  const removePart = (i: number) => {
+    if (!parts) return
+    haptic(6)
+    const left = parts.filter((_, j) => j !== i)
+    if (left.length < 2) {
+      setAccountId(left[0].accountId)
+      setParts(null)
+      return
+    }
+    setParts(left)
+    setAccountId(left[0].accountId)
   }
   const makeDefault = () => {
     const a = d.accountsById.get(accountId)
@@ -575,8 +639,17 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
           </PickerChip>
         )}
         <PickerChip active={panel === 'account'} shake={shake === 'account'} onClick={() => setPanel(panel === 'account' ? 'keypad' : 'account')}>
-          {account ? <span className="text-[15px] leading-none">{account.icon}</span> : null}
-          <span className="max-w-[120px] truncate">{account?.name ?? 'Account'}</span>
+          {parts ? (
+            <>
+              <span className="text-[15px] leading-none">{d.accountsById.get(parts[0].accountId)?.icon}</span>
+              <span className="max-w-[170px] truncate">{parts.map((p) => d.accountsById.get(p.accountId)?.name ?? 'Account').join(' + ')}</span>
+            </>
+          ) : (
+            <>
+              {account ? <span className="text-[15px] leading-none">{account.icon}</span> : null}
+              <span className="max-w-[120px] truncate">{account?.name ?? 'Account'}</span>
+            </>
+          )}
         </PickerChip>
         {mode === 'transfer' && (
           <>
@@ -608,7 +681,7 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
           <CalendarDays className="size-4" />
           <span>{dayLabel(occurredAt.slice(0, 10))}</span>
         </PickerChip>
-        {canSplit && (
+        {canSplit && !parts && (
           <PickerChip active={panel === 'split' || splitting} onClick={() => setPanel(panel === 'split' ? 'keypad' : 'split')}>
             <Users className="size-4" />
             <span>{splitting ? `Split · ${splitWith.length + (includeMe ? 1 : 0)}` : 'Split'}</span>
@@ -634,9 +707,36 @@ function ComposerBody({ editing, preset }: { editing: Transaction | null; preset
                 done={upi ? undefined : { onPress: submit, busy: save.isPending || saveMany.isPending, label: hasOp ? '=' : undefined }}
               />
             )}
-            {panel === 'account' && (
-              <AccountPicker accounts={pickable} selected={accountId} onPick={pickAccount} />
-            )}
+            {panel === 'account' &&
+              (parts && partAmounts ? (
+                <AccountParts
+                  accounts={pickable}
+                  parts={parts}
+                  amounts={partAmounts}
+                  total={total}
+                  balanceOf={balanceOf}
+                  onAmount={(i, v) => setParts(parts.map((p, j) => (j === i ? { ...p, amount: v } : p)))}
+                  onAdd={(id) => { haptic(6); setParts([...parts.slice(0, -1), { accountId: id, amount: '' }, parts[parts.length - 1]]) }}
+                  onRemove={removePart}
+                  onDone={() => setPanel('keypad')}
+                />
+              ) : (
+                <AccountPicker
+                  accounts={pickable}
+                  selected={accountId}
+                  onPick={pickAccount}
+                  more={
+                    canPayFromMany ? (
+                      <button onClick={startParts} className="press col-span-2 flex items-center justify-center gap-2 rounded-2xl border border-dashed border-ink-3/40 p-3 text-[14px] font-semibold text-ink-2">
+                        <Plus className="size-4" />
+                        {account && balanceOf(account.id) > 0 && balanceOf(account.id) < total
+                          ? `${account.name} has ${money(balanceOf(account.id))}: pay the rest from another`
+                          : 'Pay from more than one account'}
+                      </button>
+                    ) : null
+                  }
+                />
+              ))}
             {panel === 'toAccount' && (
               <AccountPicker accounts={accounts.filter((a) => a.id !== accountId)} selected={toAccountId ?? 0} onPick={(id) => { setToAccountId(id); setPanel('keypad') }} />
             )}
@@ -983,7 +1083,7 @@ function VehiclePanel({
   )
 }
 
-function AccountPicker({ accounts, selected, onPick }: { accounts: Account[]; selected: number; onPick: (id: number) => void }) {
+function AccountPicker({ accounts, selected, onPick, more }: { accounts: Account[]; selected: number; onPick: (id: number) => void; more?: ReactNode }) {
   return (
     <div className="grid h-full grid-cols-2 content-start gap-2 overflow-y-auto pb-2">
       {accounts.map((a) => (
@@ -1000,6 +1100,94 @@ function AccountPicker({ accounts, selected, onPick }: { accounts: Account[]; se
         </button>
       ))}
       {accounts.length === 0 && <p className="col-span-2 py-10 text-center text-[14px] text-ink-3">No other accounts yet.</p>}
+      {more}
+    </div>
+  )
+}
+
+/** One payment from several accounts: what each paid, the last one paying the rest. */
+function AccountParts({
+  accounts,
+  parts,
+  amounts,
+  total,
+  balanceOf,
+  onAmount,
+  onAdd,
+  onRemove,
+  onDone,
+}: {
+  accounts: Account[]
+  parts: { accountId: number; amount: string }[]
+  amounts: number[]
+  total: number
+  balanceOf: (id: number) => number
+  onAmount: (i: number, v: string) => void
+  onAdd: (id: number) => void
+  onRemove: (i: number) => void
+  onDone: () => void
+}) {
+  const byId = new Map(accounts.map((a) => [a.id, a]))
+  const rest = amounts[amounts.length - 1]
+  const unused = accounts.filter((a) => !parts.some((p) => p.accountId === a.id))
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="flex items-center justify-between gap-3 pl-1">
+        <p className={cn('text-[13px]', total > 0 && rest <= 0 ? 'font-semibold text-neg' : 'text-ink-2')}>
+          {total <= 0
+            ? 'Enter the amount first'
+            : rest < 0
+              ? `${money(-rest)} more than ${money(total)}`
+              : rest === 0
+                ? `These already pay all ${money(total)}`
+                : `${money(total)} from ${parts.length} accounts`}
+        </p>
+        <button onClick={onDone} className="press h-11 shrink-0 rounded-2xl bg-ink px-4 text-[14px] font-semibold text-bg">
+          Done
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto">
+        {parts.map((p, i) => {
+          const a = byId.get(p.accountId)
+          const last = i === parts.length - 1
+          return (
+            <div key={p.accountId} className="flex items-center gap-3 rounded-2xl bg-surface-2 py-2 pl-2.5 pr-2">
+              <Glyph icon={a?.icon ?? '🏦'} color={a?.color ?? '#94A3B8'} size={34} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-semibold">{a?.name ?? 'Account'}</span>
+                <span className="block truncate text-[12px] text-ink-3 tnum">{last ? 'Pays the rest' : `Has ${money(balanceOf(p.accountId))}`}</span>
+              </span>
+              {last ? (
+                <span className={cn('w-[104px] text-right text-[16px] font-semibold tnum', total > 0 && rest <= 0 && 'text-neg')}>{total > 0 ? money(rest) : '—'}</span>
+              ) : (
+                <label className="flex h-10 w-[104px] items-center rounded-xl bg-surface px-2.5 focus-within:ring-2 focus-within:ring-accent/40">
+                  <span className="text-[14px] text-ink-3">{currencySymbol()}</span>
+                  <input
+                    value={p.amount}
+                    onChange={(e) => onAmount(i, e.target.value.replace(/[^0-9.]/g, '').slice(0, 12))}
+                    inputMode="decimal"
+                    placeholder="0"
+                    aria-label={`Paid from ${a?.name ?? 'account'}`}
+                    className="min-w-0 flex-1 bg-transparent text-right text-[16px] font-semibold outline-none tnum placeholder:text-ink-3"
+                  />
+                </label>
+              )}
+              <button onClick={() => onRemove(i)} aria-label={`Don't pay from ${a?.name ?? 'this account'}`} className="press grid size-8 shrink-0 place-items-center rounded-full text-ink-3">
+                <X className="size-4" />
+              </button>
+            </div>
+          )
+        })}
+        {unused.length > 0 && parts.length < 6 && (
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto pt-1">
+            {unused.map((a) => (
+              <button key={a.id} onClick={() => onAdd(a.id)} className="press flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-3 text-[13px] font-semibold text-ink-2">
+                <Plus className="size-3.5" /> {a.icon} {a.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

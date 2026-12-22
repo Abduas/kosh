@@ -24,7 +24,7 @@ type seriesPoint struct {
 
 // kindTotals sums every kind of transaction between from and to (inclusive dates).
 func (a *api) kindTotals(ctx context.Context, uid int64, from, to string) (map[string]int64, map[string]int64, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT kind, SUM(amount), COUNT(*) FROM transactions
+	rows, err := a.db.QueryContext(ctx, `SELECT kind, SUM(amount), COUNT(DISTINCT COALESCE(split_id, id)) FROM transactions
 		WHERE user_id = ? AND occurred_at >= ? AND occurred_at < ? GROUP BY kind`, uid, from, to+"T99")
 	if err != nil {
 		return nil, nil, err
@@ -70,7 +70,7 @@ func (a *api) insights(w http.ResponseWriter, r *http.Request, uid int64) {
 	}
 
 	// By category
-	rows, err := a.db.QueryContext(ctx, `SELECT kind, category_id, SUM(amount), COUNT(*) FROM transactions
+	rows, err := a.db.QueryContext(ctx, `SELECT kind, category_id, SUM(amount), COUNT(DISTINCT COALESCE(split_id, id)) FROM transactions
 		WHERE user_id = ? AND kind IN ('expense', 'income') AND occurred_at >= ? AND occurred_at < ?
 		GROUP BY kind, category_id ORDER BY SUM(amount) DESC`, uid, fromS, toS+"T99")
 	if err != nil {
@@ -134,7 +134,9 @@ func (a *api) insights(w http.ResponseWriter, r *http.Request, uid int64) {
 	// Largest expenses
 	rows, err = a.db.QueryContext(ctx, `SELECT `+txColumns+` FROM transactions t
 		WHERE t.user_id = ? AND t.kind = 'expense' AND t.occurred_at >= ? AND t.occurred_at < ?
-		ORDER BY t.amount DESC, t.occurred_at DESC LIMIT 5`, uid, fromS, toS+"T99")
+			AND (t.split_id IS NULL OR t.split_id = t.id) -- a payment from several accounts once, by its total
+		ORDER BY CASE WHEN t.split_id IS NULL THEN t.amount ELSE (SELECT SUM(s.amount) FROM transactions s WHERE s.split_id = t.split_id AND s.user_id = t.user_id) END DESC,
+			t.occurred_at DESC LIMIT 5`, uid, fromS, toS+"T99")
 	if err != nil {
 		serverError(w, err)
 		return
